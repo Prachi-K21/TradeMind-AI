@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Core TradeMind AI quantitative dark palette */
+  --color-obsidian-950: #090d16;
+  --color-obsidian-900: #0d1220;
+  --color-obsidian-850: #101726;
+  --color-obsidian-800: #121a2a;
+  --color-obsidian-750: #182236;
+  --color-border-subtle: #263247;
+
+  /* Brand & semantic accents */
+  --color-accent-purple: #8b5cf6;
+  --color-accent-purple-hover: #7c3aed;
+  --color-accent-cyan: #06b6d4;
+  --color-accent-cyan-bright: #22d3ee;
+
+  --color-signal-positive: #10b981;
+  --color-signal-negative: #ef4444;
+  --color-signal-warning: #f59e0b;
+
+  --shadow-panel: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow-subtle: 0 6px 20px -6px rgba(0, 0, 0, 0.45);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-obsidian-950);
+    color: #f1f5f9;
+  }
+}
+
+@layer components {
+  .quant-panel {
+    @apply rounded-lg border border-border-subtle bg-obsidian-800 shadow-panel;
+  }
+
+  .quant-panel-elevated {
+    @apply rounded-lg border border-border-subtle bg-obsidian-750/90 shadow-panel;
+  }
+
+  .quant-label {
+    @apply text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400;
+  }
+
+  .quant-mono {
+    @apply font-mono tabular-nums;
+  }
+}
