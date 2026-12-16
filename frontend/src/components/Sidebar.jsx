@@ -1,25 +1,20 @@
-import { NavLink } from 'react-router-dom';
-import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { NavLink, useLocation } from 'react-router-dom';
+import { FlaskConical, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import brandMarkUrl from '../assets/brand-mark.svg';
-import { PRIMARY_NAV_ITEMS } from '../config/navigation';
+import { ADVANCED_NAV_ITEMS, PRIMARY_NAV_ITEMS } from '../config/navigation';
 
 function BrandMark({ collapsed }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-accent-purple/40 bg-accent-purple/15">
-        <img
-          src={brandMarkUrl}
-          alt=""
-          aria-hidden="true"
-          className="h-4 w-4"
-        />
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent-purple/35 bg-accent-purple/10">
+        <img src={brandMarkUrl} alt="" aria-hidden="true" className="h-4 w-4" />
       </div>
       {!collapsed && (
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold tracking-tight text-slate-100">
             TradeMind AI
           </div>
-          <p className="truncate text-[11px] text-slate-400">Trading Intelligence</p>
+          <p className="truncate text-[11px] text-slate-400">Market Research</p>
         </div>
       )}
     </div>
@@ -27,11 +22,14 @@ function BrandMark({ collapsed }) {
 }
 
 function SidebarContent({ collapsed, onToggleCollapse, onCloseMobile }) {
+  const location = useLocation();
+  const isAdvancedActive = ADVANCED_NAV_ITEMS.some((item) => item.path === location.pathname);
+
   return (
-    <div className="flex h-full flex-col border-r border-border-subtle bg-obsidian-900">
+    <div className="flex h-full flex-col border-r border-border-subtle/80 bg-obsidian-900">
       {/* Brand header */}
       <div
-        className={`flex h-15 items-center border-b border-border-subtle ${
+        className={`flex h-15 items-center border-b border-border-subtle/80 ${
           collapsed ? 'justify-center px-2' : 'justify-between px-4'
         }`}
       >
@@ -76,11 +74,11 @@ function SidebarContent({ collapsed, onToggleCollapse, onCloseMobile }) {
         </div>
       )}
 
-      {/* Primary navigation */}
-      <nav className="flex-1 overflow-y-auto px-2.5 py-4" aria-label="Main navigation">
+      {/* Primary 6-item navigation */}
+      <nav className="flex-1 overflow-y-auto px-3 py-5" aria-label="Main navigation">
         {!collapsed && (
-          <div className="mb-2 px-2.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">
-            Navigation
+          <div className="mb-2.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+            Workspace
           </div>
         )}
         <ul className="space-y-1">
@@ -96,10 +94,10 @@ function SidebarContent({ collapsed, onToggleCollapse, onCloseMobile }) {
                   className={({ isActive }) =>
                     [
                       'group relative flex items-center rounded-md text-[13px] font-medium transition-colors',
-                      collapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-3 py-2',
+                      collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5',
                       isActive
                         ? 'bg-accent-purple/15 text-slate-100'
-                        : 'text-slate-400 hover:bg-obsidian-800 hover:text-slate-100',
+                        : 'text-slate-400 hover:bg-obsidian-800/80 hover:text-slate-100',
                     ].join(' ')
                   }
                 >
@@ -108,7 +106,7 @@ function SidebarContent({ collapsed, onToggleCollapse, onCloseMobile }) {
                       {isActive && (
                         <span
                           aria-hidden="true"
-                          className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-accent-purple"
+                          className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r bg-accent-purple"
                         />
                       )}
                       <Icon
@@ -127,26 +125,58 @@ function SidebarContent({ collapsed, onToggleCollapse, onCloseMobile }) {
             );
           })}
         </ul>
+
+        {/* Subtle divider + single entry point for Advanced Research tools */}
+        <div className="mt-6 border-t border-border-subtle/70 pt-4">
+          {!collapsed && (
+            <div className="mb-2 px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+              Deep Analysis
+            </div>
+          )}
+          <NavLink
+            to="/advanced"
+            onClick={onCloseMobile}
+            title={collapsed ? 'Advanced Research' : undefined}
+            className={[
+              'group relative flex items-center rounded-md text-[13px] font-medium transition-colors',
+              collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5',
+              isAdvancedActive
+                ? 'bg-accent-cyan/10 text-accent-cyan-bright'
+                : 'text-slate-400 hover:bg-obsidian-800/80 hover:text-slate-100',
+            ].join(' ')}
+          >
+            {isAdvancedActive && (
+              <span
+                aria-hidden="true"
+                className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r bg-accent-cyan-bright"
+              />
+            )}
+            <FlaskConical
+              className={[
+                'h-4 w-4 shrink-0 transition-colors',
+                isAdvancedActive
+                  ? 'text-accent-cyan-bright'
+                  : 'text-slate-500 group-hover:text-slate-300',
+              ].join(' ')}
+            />
+            {!collapsed && <span className="truncate">Advanced Research</span>}
+          </NavLink>
+        </div>
       </nav>
 
-      {/* Sidebar footer */}
-      <div className="border-t border-border-subtle p-3">
+      {/* Minimal footer */}
+      <div className="border-t border-border-subtle/80 p-3">
         {collapsed ? (
           <div
             className="quant-mono text-center text-[10px] font-medium text-slate-500"
-            title="Local Research Workspace · Version 0.1.0"
+            title="Research Mode Only"
           >
-            v0.1
+            RES
           </div>
         ) : (
-          <div className="rounded-md border border-border-subtle/80 bg-obsidian-950/60 px-3 py-2.5">
-            <div className="text-xs font-medium text-slate-200">
-              Local Research Workspace
-            </div>
-            <div className="quant-mono mt-0.5 flex items-center justify-between text-[11px] text-slate-400">
-              <span>Version 0.1.0</span>
-              <span className="text-accent-cyan-bright">Research</span>
-            </div>
+          <div className="rounded-md bg-obsidian-950/70 px-3 py-2 text-[11px] text-slate-400">
+            <div className="font-medium text-slate-300">Research &amp; Education</div>
+            <div className="mt-0.5 text-[10px] text-slate-500">Not live trading advice</div>
           </div>
         )}
       </div>
@@ -169,10 +199,7 @@ export default function Sidebar({
         }`}
       >
         <div className="sticky top-0 h-screen">
-          <SidebarContent
-            collapsed={collapsed}
-            onToggleCollapse={onToggleCollapse}
-          />
+          <SidebarContent collapsed={collapsed} onToggleCollapse={onToggleCollapse} />
         </div>
       </aside>
 

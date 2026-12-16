@@ -1,92 +1,105 @@
 import {
-  LayoutDashboard,
-  CandlestickChart,
-  FlaskConical,
+  Activity,
   BarChart3,
-  Layers,
   BookOpen,
   Bot,
+  CandlestickChart,
+  Database,
+  FlaskConical,
+  Layers,
+  LayoutDashboard,
+  SearchCheck,
   Settings,
-  SlidersHorizontal,
 } from 'lucide-react';
 
+/**
+ * Primary 6-item navigation designed for clarity and first-time usability.
+ */
 export const PRIMARY_NAV_ITEMS = [
   {
-    id: 'overview',
-    label: 'Overview',
+    id: 'dashboard',
+    label: 'Dashboard',
     path: '/',
     icon: LayoutDashboard,
-    moduleTag: 'Core',
-    description: 'Workspace overview, asset selection, and research roadmap.',
+    description: 'Latest historical signal, latest available market condition, price chart, and key performance metrics.',
   },
   {
     id: 'markets',
     label: 'Market Analysis',
     path: '/markets',
     icon: CandlestickChart,
-    moduleTag: 'Data',
-    description: 'Multi-asset OHLCV inspection, technical structure, and data provenance.',
+    description: 'Historical BTC-USD price action, market conditions, and recent confirmed signals.',
   },
   {
-    id: 'strategy-lab',
-    label: 'Strategy Lab',
-    path: '/strategy-lab',
-    icon: FlaskConical,
-    moduleTag: 'Module B',
-    description: 'Strategy configuration, parameter rules, and transaction cost models.',
-  },
-  {
-    id: 'backtesting',
-    label: 'Backtesting',
-    path: '/backtesting',
+    id: 'performance',
+    label: 'Strategy Performance',
+    path: '/performance',
     icon: BarChart3,
-    moduleTag: 'Module B',
-    description: 'Chronological out-of-sample simulation reports, drawdowns, and equity curves.',
-  },
-  {
-    id: 'market-regimes',
-    label: 'Market Regimes',
-    path: '/market-regimes',
-    icon: Layers,
-    moduleTag: 'Module C',
-    description: 'Scikit-learn regime clustering compared against rule-based baselines.',
-  },
-  {
-    id: 'journal',
-    label: 'Trading Journal',
-    path: '/journal',
-    icon: BookOpen,
-    moduleTag: 'Module D',
-    description: 'CSV trade log ingestion, validation, and behavioural analytics.',
+    description: 'Strategy returns before and after trading costs, drawdowns, and BUY vs. SELL breakdown.',
   },
   {
     id: 'ai-assistant',
-    label: 'AI Assistant',
+    label: 'AI Research Assistant',
     path: '/ai-assistant',
     icon: Bot,
-    moduleTag: 'Module D',
-    description: 'Gemini-powered research assistant grounded strictly in calculated data.',
+    description: 'Ask Gemini evidence-grounded questions about historical signals, backtests, and market regimes.',
+  },
+  {
+    id: 'journal',
+    label: 'Research Journal',
+    path: '/journal',
+    icon: BookOpen,
+    description: 'Personal research notes linked to historical signals and market observations.',
   },
   {
     id: 'settings',
     label: 'Settings',
     path: '/settings',
     icon: Settings,
-    moduleTag: 'Config',
-    description: 'Environment connectivity, API diagnostics, and research governance.',
+    description: 'System health, API connection status, data provenance, and research guidelines.',
   },
 ];
 
-// Secondary routes accessible via Getting Started / deep links without cluttering the 8 primary nav items
-export const SECONDARY_ROUTES = [
+/**
+ * Technical verification, diagnostics, and model audit tools grouped cleanly
+ * inside the Advanced Research area so primary navigation stays uncluttered.
+ */
+export const ADVANCED_NAV_ITEMS = [
   {
-    id: 'indicators',
-    label: 'Indicator Research',
-    path: '/indicators',
-    icon: SlidersHorizontal,
-    moduleTag: 'Module A',
-    description: 'TradingView Pine Script v6 indicator specifications and alert verification.',
+    id: 'advanced',
+    label: 'Advanced Research',
+    path: '/advanced',
+    icon: FlaskConical,
+    description: 'Hub for signal verification, model validation, diagnostics, and raw data inspection.',
+  },
+  {
+    id: 'signal-inspector',
+    label: 'Signal Verification',
+    path: '/signal-inspector',
+    icon: SearchCheck,
+    description: 'Exact UTC timestamp lookup for historical signals and manual TradingView chart verification.',
+  },
+  {
+    id: 'diagnostics',
+    label: 'Strategy Diagnostics',
+    path: '/diagnostics',
+    icon: Activity,
+    description: 'Monthly breakdown, cost sensitivity, regime attribution, outliers, and rolling stability.',
+  },
+  {
+    id: 'market-regimes',
+    label: 'Regime Model Lab',
+    path: '/market-regimes',
+    icon: Layers,
+    description: 'Unsupervised K-Means regime clustering, transition matrices, and chronological fold validation.',
+  },
+  {
+    id: 'research-data',
+    label: 'Research Data Explorer',
+    path: '/research',
+    icon: Database,
+    description: 'Unified context builder and raw data layer diagnostics across all connected modules.',
   },
 ];
 
-export const ALL_NAV_ITEMS = [...PRIMARY_NAV_ITEMS, ...SECONDARY_ROUTES];
+export const ALL_NAV_ITEMS = [...PRIMARY_NAV_ITEMS, ...ADVANCED_NAV_ITEMS];

@@ -1,48 +1,67 @@
 /**
- * Supported multi-asset research universe for TradeMind AI.
- * No live prices or historical performance numbers are fabricated here.
- * Each asset explicitly reports its data provider status until a licensed
- * dataset connector is configured in a later milestone.
+ * Supported research asset universe for TradeMind AI.
+ * Bitcoin (COINBASE:BTCUSD, 15m) is connected to verified local historical data.
+ * Other instruments explicitly remain unavailable until licensed feeds are added.
  */
 export const SUPPORTED_ASSETS = [
   {
     symbol: 'BTC',
+    feedSymbol: 'COINBASE:BTCUSD',
     name: 'Bitcoin',
+    pair: 'BTC-USD',
+    timeframe: '15m',
     assetClass: 'Digital Asset',
-    benchmarkNote: 'Spot / Benchmark Exchange (TBD)',
+    benchmarkNote: 'Coinbase Spot · 15m Historical',
     timezone: 'UTC',
-    providerStatus: 'Not Configured',
+    providerStatus: 'Historical Dataset',
+    isConnected: true,
   },
   {
     symbol: 'XAU',
+    feedSymbol: null,
     name: 'Gold',
+    pair: 'XAU-USD',
+    timeframe: '—',
     assetClass: 'Precious Metal',
-    benchmarkNote: 'Spot / Futures Benchmark (TBD)',
-    timezone: 'UTC / Exchange Local',
-    providerStatus: 'Not Configured',
+    benchmarkNote: 'Feed not connected',
+    timezone: 'UTC',
+    providerStatus: 'Not Connected',
+    isConnected: false,
   },
   {
     symbol: 'NIFTY50',
+    feedSymbol: null,
     name: 'Nifty 50',
+    pair: 'NIFTY 50',
+    timeframe: '—',
     assetClass: 'Equity Index',
-    benchmarkNote: 'NSE India Benchmark Index',
-    timezone: 'Asia/Kolkata (IST)',
-    providerStatus: 'Not Configured',
+    benchmarkNote: 'NSE India · Feed not connected',
+    timezone: 'Asia/Kolkata',
+    providerStatus: 'Not Connected',
+    isConnected: false,
   },
   {
     symbol: 'BANKNIFTY',
+    feedSymbol: null,
     name: 'Bank Nifty',
+    pair: 'BANK NIFTY',
+    timeframe: '—',
     assetClass: 'Sector Index',
-    benchmarkNote: 'NSE India Banking Index',
-    timezone: 'Asia/Kolkata (IST)',
-    providerStatus: 'Not Configured',
+    benchmarkNote: 'NSE India · Feed not connected',
+    timezone: 'Asia/Kolkata',
+    providerStatus: 'Not Connected',
+    isConnected: false,
   },
   {
     symbol: 'COAL',
+    feedSymbol: null,
     name: 'Coal',
+    pair: 'COAL',
+    timeframe: '—',
     assetClass: 'Energy Commodity',
-    benchmarkNote: 'Thermal / Futures Benchmark (TBD)',
-    timezone: 'Exchange Local',
-    providerStatus: 'Not Configured',
+    benchmarkNote: 'Feed not connected',
+    timezone: 'UTC',
+    providerStatus: 'Not Connected',
+    isConnected: false,
   },
 ];

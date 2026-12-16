@@ -17,10 +17,15 @@ build/
 
 # Database & local data
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite3
 data/raw/
 data/processed/
+data/models/
 
 # Environment variables (never commit secrets)
 .env

@@ -2,24 +2,59 @@ import { Activity, AlertTriangle, CheckCircle2, RefreshCw, Server } from 'lucide
 import { HEALTH_ENDPOINT } from '../../services/api';
 
 const MODULE_LABELS = {
-  market_data: 'Market Data Pipeline',
-  backtesting_engine: 'Backtesting Engine',
-  ml_regime_analyzer: 'ML Regime Analyzer',
+  market_data: 'Market Data (Historical)',
+  backtesting_engine: 'Backtesting & Diagnostics',
+  ml_regime_analyzer: 'ML Regime Analyzer (B8.1)',
   ai_research_assistant: 'AI Research Assistant',
+  database: 'Research Database (SQLite)',
 };
 
 const MODULE_STATE_STYLE = {
   ready: 'border-signal-positive/30 bg-signal-positive/10 text-emerald-300',
+  historical_only: 'border-accent-cyan/35 bg-accent-cyan/10 text-accent-cyan-bright',
+  degraded: 'border-signal-warning/35 bg-signal-warning/10 text-amber-300',
   not_configured: 'border-signal-warning/30 bg-signal-warning/10 text-amber-300',
+  unavailable: 'border-signal-negative/35 bg-signal-negative/10 text-red-300',
   planned: 'border-slate-700 bg-obsidian-800 text-slate-400',
 };
 
+const MODULE_STATE_TEXT = {
+  ready: 'Ready',
+  historical_only: 'Historical Only',
+  degraded: 'Degraded',
+  not_configured: 'Not Configured',
+  unavailable: 'Unavailable',
+  planned: 'Planned',
+};
+
 function formatStateLabel(state) {
-  return state.replace(/_/g, ' ');
+  return MODULE_STATE_TEXT[state] || String(state || 'unknown').replace(/_/g, ' ');
 }
 
 export default function HealthStatusCard({ health }) {
   const { status, data, latencyMs, error, lastCheckedAt, refresh } = health;
+
+  const subsystemEntries = (() => {
+    if (data?.subsystems && Object.keys(data.subsystems).length > 0) {
+      return Object.entries(data.subsystems).map(([key, info]) => ({
+        key,
+        label: info.label || MODULE_LABELS[key] || key,
+        state: info.status,
+        detail: info.detail || null,
+        isLiveFeed: info.is_live_feed,
+      }));
+    }
+    if (data?.modules && Object.keys(data.modules).length > 0) {
+      return Object.entries(data.modules).map(([key, moduleState]) => ({
+        key,
+        label: MODULE_LABELS[key] || key,
+        state: moduleState,
+        detail: null,
+        isLiveFeed: null,
+      }));
+    }
+    return [];
+  })();
 
   return (
     <section className="quant-panel p-5" aria-label="Backend API health status">
@@ -53,6 +88,10 @@ export default function HealthStatusCard({ health }) {
               )}
             </div>
             <p className="quant-mono mt-1 text-xs text-slate-400">{HEALTH_ENDPOINT}</p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              Monitors local FastAPI API reachability only — market prices are served from a static
+              historical Coinbase dataset, not a live streaming exchange feed.
+            </p>
           </div>
         </div>
 
@@ -108,23 +147,30 @@ export default function HealthStatusCard({ health }) {
             </div>
           </div>
 
-          {data?.modules && (
+          {subsystemEntries.length > 0 && (
             <div>
               <div className="quant-label mb-2">Backend Subsystem Readiness</div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {Object.entries(data.modules).map(([key, moduleState]) => (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {subsystemEntries.map((item) => (
                   <div
-                    key={key}
-                    className="flex items-center justify-between rounded-md border border-slate-800/80 bg-obsidian-950/50 px-3 py-2 text-xs"
+                    key={item.key}
+                    className="rounded-md border border-slate-800/80 bg-obsidian-950/50 px-3.5 py-2.5 text-xs"
                   >
-                    <span className="text-slate-300">{MODULE_LABELS[key] || key}</span>
-                    <span
-                      className={`rounded border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
-                        MODULE_STATE_STYLE[moduleState] || MODULE_STATE_STYLE.planned
-                      }`}
-                    >
-                      {formatStateLabel(moduleState)}
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-200">{item.label}</span>
+                      <span
+                        className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
+                          MODULE_STATE_STYLE[item.state] || MODULE_STATE_STYLE.planned
+                        }`}
+                      >
+                        {formatStateLabel(item.state)}
+                      </span>
+                    </div>
+                    {item.detail && (
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                        {item.detail}
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

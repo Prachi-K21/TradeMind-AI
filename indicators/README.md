@@ -1,14 +1,8 @@
-# TradeMind AI — TradingView Indicators (Module A)
+# TradeMind AI — TradingView Indicators (Relocated)
 
-This directory will house standalone **Pine Script v6** indicators developed for TradingView.
+This Day 1 placeholder directory is no longer the active location for TradingView Pine Script files.
 
-## Planned Scope
-- EMA 9, 21, 50, and 200 trend structure
-- RSI and MACD momentum filters
-- ATR-based volatility measurement
-- Volume confirmation (where reliable volume data exists)
-- Non-repainting support/resistance, breakout/breakdown detection, and multi-timeframe confirmation
-- Dynamic stop-loss, target, and risk/reward geometry
-- Alert conditions clearly separating confirmed bar closes from intrabar previews
+- **Active Pine Script v6 Indicator**: [`../tradingview/indicators/TradeMind_SmartTrend_v1.pine`](../tradingview/indicators/TradeMind_SmartTrend_v1.pine)
+- **Indicator Guide & Engineering Reports**: [`../tradingview/documentation/`](../tradingview/documentation/)
 
-*Status: Planned (Day 1 establishes directory structure only).*
+*Note: TradingView-vs-Python signal parity on `COINBASE:BTCUSD` currently remains `UNVERIFIED` pending manual chart comparison of the 20 stratified samples.*

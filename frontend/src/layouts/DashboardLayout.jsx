@@ -5,8 +5,8 @@ import Topbar from '../components/Topbar';
 import { ALL_NAV_ITEMS } from '../config/navigation';
 
 /**
- * Primary TradeMind AI workspace layout composing the responsive left sidebar,
- * top navigation bar, and dark quantitative content canvas.
+ * Primary TradeMind AI workspace shell with responsive sidebar, clean topbar,
+ * and generous breathing room across all research pages.
  */
 export default function DashboardLayout({ health, onSelectAsset, children }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -33,7 +33,7 @@ export default function DashboardLayout({ health, onSelectAsset, children }) {
           onOpenMobile={() => setMobileOpen(true)}
         />
 
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="flex-1 px-4 py-7 sm:px-6 lg:px-8">
           <div className="mx-auto w-full max-w-6xl">{children}</div>
         </main>
       </div>

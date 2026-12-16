@@ -1,0 +1,1424 @@
+// This Pine Script(TM) v6 indicator is part of the TradeMind AI Research Platform.
+// Copyright (c) TradeMind AI. For technical research and educational analysis only.
+// Not financial advice, not an automated trading system, and no profitability is guaranteed.
+
+//@version=6
+indicator(
+    title = "TradeMind SmartTrend - BTC Intraday v1.2",
+    shorttitle = "TM SmartTrend BTC",
+    overlay = true,
+    max_lines_count = 100,
+    max_labels_count = 150
+)
+
+// ============================================================================
+// 1. INPUT GROUPS & USER CONFIGURATION
+// ============================================================================
+
+const string GRP_TF     = "1. Timeframe Settings"
+const string GRP_SIG    = "2. Signal Confirmation Filters"
+const string GRP_EMA    = "3. EMA Settings"
+const string GRP_RSI    = "4. RSI Settings"
+const string GRP_MACD   = "5. MACD Settings"
+const string GRP_SL     = "6. Stop-Loss & Validation Settings"
+const string GRP_TP     = "7. Target & Lifecycle Settings"
+const string GRP_VIS     = "8. Visualization Settings"
+const string GRP_ALERTS  = "9. Alert Settings"
+const string GRP_INSPECT = "10. Historical Signal Inspection"
+
+// --- 1. Timeframe Settings ---
+// Intended entry timeframe is 15 minutes (900 seconds).
+// Symbol-agnostic: operates on whichever Bitcoin spot or derivatives chart is open via syminfo.tickerid.
+bool enforce15mEntryTf = input.bool(
+    defval = true,
+    title = "Enforce 15-Minute Entry Chart Timeframe",
+    tooltip = "Default ON: prevents new signals and displays a warning whenever the chart is not 15M. Disable only for custom timeframe research.",
+    group = GRP_TF
+)
+string htfTfInput = input.timeframe(
+    defval = "240",
+    title = "Higher Timeframe (Broader Trend)",
+    tooltip = "Higher timeframe used to classify broader Bitcoin trend (default: 4H / 240).",
+    group = GRP_TF
+)
+string itfTfInput = input.timeframe(
+    defval = "60",
+    title = "Intermediate Timeframe (Confirmation)",
+    tooltip = "Intermediate timeframe used to confirm trend alignment (default: 1H / 60).",
+    group = GRP_TF
+)
+
+// --- 2. Signal Confirmation Filters ---
+bool useHtfConfirm = input.bool(
+    defval = true,
+    title = "Require 4H (Higher TF) EMA 50/200 Confirmation",
+    tooltip = "BUY requires confirmed 4H EMA 50 > EMA 200; SELL requires confirmed 4H EMA 50 < EMA 200.",
+    group = GRP_SIG
+)
+bool requireHtfPriceFilter = input.bool(
+    defval = false,
+    title = "4H Strict Mode: Also Require Close vs EMA 50",
+    tooltip = "Optional stricter filter: BUY also requires 4H close > EMA 50; SELL requires 4H close < EMA 50.",
+    group = GRP_SIG
+)
+bool useItfConfirm = input.bool(
+    defval = true,
+    title = "Require 1H (Intermediate TF) EMA 21/50 Confirmation",
+    tooltip = "BUY requires confirmed 1H EMA 21 > EMA 50; SELL requires confirmed 1H EMA 21 < EMA 50.",
+    group = GRP_SIG
+)
+bool requireItfStrictFilter = input.bool(
+    defval = false,
+    title = "1H Strict Mode: Also Require Close vs EMA 21 & 1H RSI",
+    tooltip = "Optional stricter filter: BUY also requires 1H close > EMA 21 and 1H RSI > 50 (opposite for SELL).",
+    group = GRP_SIG
+)
+bool useEmaCrossConfirm = input.bool(
+    defval = true,
+    title = "Require 15M EMA 9/21 Crossover Trigger",
+    tooltip = "Requires EMA 9 crossing above/below EMA 21 on the confirmed entry candle.",
+    group = GRP_SIG
+)
+bool useRsiConfirm = input.bool(
+    defval = true,
+    title = "Require Entry RSI Momentum Confirmation",
+    tooltip = "BUY requires RSI(14) > 50; SELL requires RSI(14) < 50 (thresholds configurable below).",
+    group = GRP_SIG
+)
+bool useMacdConfirm = input.bool(
+    defval = true,
+    title = "Require Entry MACD Confirmation",
+    tooltip = "BUY requires MACD line > signal line; SELL requires MACD line < signal line.",
+    group = GRP_SIG
+)
+
+// --- 3. EMA Settings ---
+int emaFastLen = input.int(defval = 9,   title = "Entry Fast EMA",         minval = 2,  maxval = 100, group = GRP_EMA)
+int emaMidLen  = input.int(defval = 21,  title = "Entry Medium EMA",       minval = 3,  maxval = 200, group = GRP_EMA)
+int emaSlowLen = input.int(defval = 50,  title = "Entry Slow EMA",         minval = 10, maxval = 300, group = GRP_EMA)
+int emaTrendLen = input.int(defval = 200, title = "Entry Baseline EMA",    minval = 50, maxval = 500, group = GRP_EMA)
+int itfEmaFastLen = input.int(defval = 21, title = "Intermediate Fast EMA (1H)", minval = 5,  maxval = 200, group = GRP_EMA)
+int itfEmaSlowLen = input.int(defval = 50, title = "Intermediate Slow EMA (1H)", minval = 10, maxval = 300, group = GRP_EMA)
+int htfEmaFastLen = input.int(defval = 50, title = "Higher TF Fast EMA (4H)",    minval = 10, maxval = 300, group = GRP_EMA)
+int htfEmaSlowLen = input.int(defval = 200, title = "Higher TF Slow EMA (4H)",   minval = 50, maxval = 500, group = GRP_EMA)
+
+// --- 4. RSI Settings ---
+int   rsiLen              = input.int(defval = 14,   title = "RSI Period", minval = 2, maxval = 100, group = GRP_RSI)
+float rsiBullMin          = input.float(defval = 50.0, title = "Entry BUY RSI Threshold (>)", minval = 30.0, maxval = 70.0, step = 1.0, group = GRP_RSI)
+float rsiBearMax          = input.float(defval = 50.0, title = "Entry SELL RSI Threshold (<)", minval = 30.0, maxval = 70.0, step = 1.0, group = GRP_RSI)
+bool  useRsiExhaustionCap = input.bool(
+    defval = false,
+    title = "Cap Extreme RSI (Optional Exhaustion Filter)",
+    tooltip = "Default OFF: BUY uses RSI > 50 and SELL uses RSI < 50. Enable to also reject entries above BUY Max or below SELL Min.",
+    group = GRP_RSI
+)
+float rsiBullMax          = input.float(defval = 75.0, title = "Optional BUY RSI Max Cap", minval = 60.0, maxval = 95.0, step = 1.0, group = GRP_RSI)
+float rsiBearMin          = input.float(defval = 25.0, title = "Optional SELL RSI Min Floor", minval = 5.0, maxval = 40.0, step = 1.0, group = GRP_RSI)
+float itfRsiBullMin       = input.float(defval = 50.0, title = "1H Strict Mode BUY RSI (>)", minval = 30.0, maxval = 70.0, step = 1.0, group = GRP_RSI)
+float itfRsiBearMax       = input.float(defval = 50.0, title = "1H Strict Mode SELL RSI (<)", minval = 30.0, maxval = 70.0, step = 1.0, group = GRP_RSI)
+
+// --- 5. MACD Settings ---
+int  macdFastLen          = input.int(defval = 12, title = "MACD Fast Length", minval = 2, maxval = 100, group = GRP_MACD)
+int  macdSlowLen          = input.int(defval = 26, title = "MACD Slow Length", minval = 5, maxval = 200, group = GRP_MACD)
+int  macdSignalLen        = input.int(defval = 9,  title = "MACD Signal Smoothing", minval = 2, maxval = 100, group = GRP_MACD)
+bool requireMacdZeroAlign = input.bool(
+    defval = false,
+    title = "Require MACD Zero-Line Alignment",
+    tooltip = "When enabled, BUY also requires MACD > 0 and SELL requires MACD < 0.",
+    group = GRP_MACD
+)
+
+// --- 6. Stop-Loss & Validation Settings ---
+string slMethod = input.string(
+    defval = "ATR-Based",
+    title = "Stop-Loss Method",
+    options = ["ATR-Based", "Swing Structure"],
+    tooltip = "Method A: ATR multiple from confirmed close entry. Method B: Confirmed swing high/low plus ATR buffer.",
+    group = GRP_SL
+)
+int atrLen = input.int(
+    defval = 14,
+    title = "ATR Period",
+    minval = 2,
+    maxval = 100,
+    group = GRP_SL
+)
+float slAtrMult = input.float(
+    defval = 1.5,
+    title = "Method A: Stop-Loss ATR Multiplier",
+    minval = 0.5,
+    maxval = 10.0,
+    step = 0.1,
+    tooltip = "Used when Stop-Loss Method is ATR-Based.",
+    group = GRP_SL
+)
+int swingLeftBars = input.int(
+    defval = 5,
+    title = "Method B: Swing Pivot Left Bars",
+    minval = 2,
+    maxval = 30,
+    tooltip = "Bars to the left required to confirm a swing high/low.",
+    group = GRP_SL
+)
+int swingRightBars = input.int(
+    defval = 3,
+    title = "Method B: Swing Pivot Right Bars",
+    minval = 1,
+    maxval = 20,
+    tooltip = "Closed bars to the right required to confirm a swing high/low without repainting.",
+    group = GRP_SL
+)
+float swingAtrBufferMult = input.float(
+    defval = 0.25,
+    title = "Method B: Swing Stop ATR Buffer",
+    minval = 0.0,
+    maxval = 3.0,
+    step = 0.05,
+    tooltip = "Extra ATR buffer placed beyond the confirmed swing low/high.",
+    group = GRP_SL
+)
+float minStopAtrMult = input.float(
+    defval = 0.5,
+    title = "Min Valid Stop Distance (x ATR)",
+    minval = 0.1,
+    maxval = 5.0,
+    step = 0.1,
+    tooltip = "Rejects setups whose stop distance is tighter than this ATR multiple.",
+    group = GRP_SL
+)
+float maxStopAtrMult = input.float(
+    defval = 4.0,
+    title = "Max Valid Stop Distance (x ATR)",
+    minval = 1.0,
+    maxval = 15.0,
+    step = 0.25,
+    tooltip = "Rejects setups whose stop distance exceeds this ATR multiple (prevents overly wide swing stops).",
+    group = GRP_SL
+)
+
+// --- 7. Target & Lifecycle Settings ---
+float tp1Mult = input.float(defval = 1.0, title = "Target 1 Multiple (R)", minval = 0.25, maxval = 10.0, step = 0.25, group = GRP_TP)
+float tp2Mult = input.float(defval = 2.0, title = "Target 2 Multiple (R)", minval = 0.5,  maxval = 15.0, step = 0.25, group = GRP_TP)
+float tp3Mult = input.float(defval = 3.0, title = "Target 3 Multiple (R)", minval = 1.0,  maxval = 25.0, step = 0.25, group = GRP_TP)
+bool enableSetupExpiry = input.bool(
+    defval = true,
+    title = "Enable Maximum Setup Duration Expiry",
+    tooltip = "Expires an active setup if neither SL nor T3 is reached within the configured number of closed candles.",
+    group = GRP_TP
+)
+int maxSetupBars = input.int(
+    defval = 32,
+    title = "Max Setup Duration (Closed Candles)",
+    minval = 2,
+    maxval = 500,
+    tooltip = "Closed candles after entry before an unresolved setup is marked EXPIRED (default: 32 x 15M = 8 hours).",
+    group = GRP_TP
+)
+bool allowOppositeReplacement = input.bool(
+    defval = false,
+    title = "Allow Opposite Signal to Replace Active Setup",
+    tooltip = "Default OFF: blocks new signals while an existing setup is active. Enable to allow a confirmed opposite setup to explicitly close/replace an open setup.",
+    group = GRP_TP
+)
+int minBarsCooldown = input.int(
+    defval = 2,
+    title = "Post-Completion Cooldown (Bars)",
+    minval = 0,
+    maxval = 100,
+    tooltip = "Minimum closed bars after a setup finishes (SL, T3, Ambiguous, or Expired) before allowing another setup.",
+    group = GRP_TP
+)
+
+// --- 8. Visualization Settings ---
+bool showEmas             = input.bool(defval = true,  title = "Show Entry EMAs (9 / 21 / 50 / 200)", group = GRP_VIS)
+bool showSignals          = input.bool(defval = true,  title = "Show BUY / SELL Signal Markers",      group = GRP_VIS)
+bool showPreviousSignals  = input.bool(defval = true,  title = "Show Historical Signal Labels",       group = GRP_VIS)
+bool showRiskLevels       = input.bool(defval = true,  title = "Show Active Entry / SL / T1 / T2 / T3 Lines", group = GRP_VIS)
+bool showLevelLabels      = input.bool(defval = true,  title = "Show Active Level Price Tags",        group = GRP_VIS)
+bool showHistoricalLevels = input.bool(
+    defval = false,
+    title = "Show Historical Completed Trade Levels",
+    tooltip = "Preserves bounded historical Entry/SL/T1/T2/T3 line segments after setups finish.",
+    group = GRP_VIS
+)
+int maxHistoricalSetups = input.int(
+    defval = 5,
+    title = "Max Historical Level Setups",
+    minval = 1,
+    maxval = 12,
+    tooltip = "Caps stored historical setup level groups (5 lines per setup) to keep charts clean.",
+    group = GRP_VIS
+)
+int maxSignalLabels = input.int(
+    defval = 25,
+    title = "Max Signal & Outcome Labels",
+    minval = 5,
+    maxval = 60,
+    group = GRP_VIS
+)
+bool showOutcomeMarkers = input.bool(
+    defval = true,
+    title = "Show T1 / T2 / T3 / SL / Ambiguous / Expired / Replaced Labels",
+    group = GRP_VIS
+)
+bool showStatusTable = input.bool(defval = true, title = "Show TradeMind Status & Signal Panel", group = GRP_VIS)
+string tablePosInput = input.string(
+    defval = "Top Right",
+    title = "Status Panel Position",
+    options = ["Top Right", "Bottom Right", "Top Left", "Bottom Left"],
+    group = GRP_VIS
+)
+
+// --- 9. Alert Settings ---
+bool enableRuntimeAlerts  = input.bool(
+    defval = true,
+    title = "Enable Dynamic alert() Calls (Recommended for Full Prices)",
+    tooltip = "Emits dynamic alert() JSON/text with exact symbol, timeframe, direction, Entry, SL, T1, T2, and T3.",
+    group = GRP_ALERTS
+)
+bool enableBuyAlert       = input.bool(defval = true,  title = "Enable BUY Signal Alert",          group = GRP_ALERTS)
+bool enableSellAlert      = input.bool(defval = true,  title = "Enable SELL Signal Alert",         group = GRP_ALERTS)
+bool enableSlAlert        = input.bool(defval = true,  title = "Enable Stop-Loss Hit Alert",       group = GRP_ALERTS)
+bool enableT1Alert        = input.bool(defval = true,  title = "Enable Target 1 (T1) Hit Alert",   group = GRP_ALERTS)
+bool enableT2Alert        = input.bool(defval = true,  title = "Enable Target 2 (T2) Hit Alert",   group = GRP_ALERTS)
+bool enableT3Alert        = input.bool(defval = true,  title = "Enable Target 3 (T3) Hit Alert",   group = GRP_ALERTS)
+bool enableAmbiguousAlert = input.bool(defval = false, title = "Enable Ambiguous Candle Alert (Optional)", group = GRP_ALERTS)
+bool enableExpiredAlert   = input.bool(defval = false, title = "Enable Setup Expired Alert (Optional)",    group = GRP_ALERTS)
+
+// --- 10. Historical Signal Inspection (Read-Only, Optional, Default OFF) ---
+// Pine Script v6 cannot detect live mouse hover/click on chart candles.
+// This optional mode inspects an exact user-selected candle timestamp (UTC)
+// forward-only on confirmed bars without affecting signals, alerts, or live mode.
+bool enableHistInspect = input.bool(
+    defval = false,
+    title = "Enable Historical Signal Inspection Mode",
+    tooltip = "Default OFF (live dashboard). Enable to display a read-only historical snapshot for the UTC candle timestamp selected below. Does not alter signals or alerts.",
+    group = GRP_INSPECT
+)
+int inspectTimeUtc = input.time(
+    defval = timestamp("01 Jan 2026 00:00 +0000"),
+    title = "Inspect Historical Candle Timestamp (UTC)",
+    tooltip = "Select the date/time of a closed historical candle to inspect. Matches the exact bar whose interval contains this timestamp (no snapping across gaps).",
+    group = GRP_INSPECT
+)
+
+// ============================================================================
+// 2. COLOR PALETTE (TradeMind AI Quantitative Dark Theme)
+// ============================================================================
+
+const color COL_BUY       = #10B981
+const color COL_SELL      = #EF4444
+const color COL_NEUTRAL   = #94A3B8
+const color COL_WARN      = #F59E0B
+const color COL_PURPLE    = #8B5CF6
+const color COL_CYAN      = #22D3EE
+const color COL_T3        = #34D399
+const color COL_BG_HEADER = #0D1220
+const color COL_BG_BODY   = #121A2A
+const color COL_BORDER    = #263247
+const color COL_TEXT      = #F1F5F9
+const color COL_MUTED     = #94A3B8
+
+// ============================================================================
+// 3. MODULAR HELPER FUNCTIONS
+// ============================================================================
+
+f_formatTf(string tf) =>
+    string result = tf
+    int secs = timeframe.in_seconds(tf)
+    if secs < 60
+        result := str.tostring(secs) + "S"
+    else if secs < 3600
+        result := str.tostring(math.floor(secs / 60)) + "M"
+    else if secs < 86400
+        int hrs = math.floor(secs / 3600)
+        int remMin = math.floor((secs % 3600) / 60)
+        result := remMin == 0 ? str.tostring(hrs) + "H" : str.tostring(math.floor(secs / 60)) + "M"
+    else if secs == 86400
+        result := "1D"
+    else if secs == 604800
+        result := "1W"
+    result
+
+f_tablePosition(string pos) =>
+    switch pos
+        "Top Left"     => position.top_left
+        "Bottom Left"  => position.bottom_left
+        "Bottom Right" => position.bottom_right
+        => position.top_right
+
+f_deleteLine(line target) =>
+    if not na(target)
+        line.delete(target)
+
+f_deleteLabel(label target) =>
+    if not na(target)
+        label.delete(target)
+
+// Display active chart exchange prefix + ticker dynamically (never hardcoded).
+f_symbolDisplay() =>
+    string ex = (not na(syminfo.prefix) and str.length(syminfo.prefix) > 0) ? syminfo.prefix : ""
+    string tk = (not na(syminfo.ticker) and str.length(syminfo.ticker) > 0) ? syminfo.ticker : syminfo.tickerid
+    str.length(ex) > 0 ? (ex + ":" + tk) : tk
+
+// Classify Higher Timeframe (4H): 1 = Bullish, -1 = Bearish, 0 = Neutral.
+// Default specification: EMA 50 > EMA 200 (Bullish) / EMA 50 < EMA 200 (Bearish).
+// Optional strict mode also checks closed price vs EMA 50.
+f_classifyHtfTrend(float c, float ema50Val, float ema200Val, bool strictPrice) =>
+    int state = 0
+    if not na(ema50Val) and not na(ema200Val) and (not strictPrice or not na(c))
+        if ema50Val > ema200Val and (not strictPrice or c > ema50Val)
+            state := 1
+        else if ema50Val < ema200Val and (not strictPrice or c < ema50Val)
+            state := -1
+    state
+
+// Classify Intermediate Timeframe (1H): 1 = Bullish, -1 = Bearish, 0 = Neutral.
+// Default specification: EMA 21 > EMA 50 (Bullish) / EMA 21 < EMA 50 (Bearish).
+// Optional strict mode also checks closed price vs EMA 21 and 1H RSI alignment.
+f_classifyItfTrend(float c, float ema21Val, float ema50Val, float rsiV, float bullMin, float bearMax, bool strictMode) =>
+    int state = 0
+    if not na(ema21Val) and not na(ema50Val) and (not strictMode or (not na(c) and not na(rsiV)))
+        if ema21Val > ema50Val and (not strictMode or (c > ema21Val and rsiV > bullMin))
+            state := 1
+        else if ema21Val < ema50Val and (not strictMode or (c < ema21Val and rsiV < bearMax))
+            state := -1
+    state
+
+// Classify Entry Timeframe (15M default): 1 = Bullish, -1 = Bearish, 0 = Neutral.
+// Consistent EMA-pair classification: EMA 9 > EMA 21 (Bullish) / EMA 9 < EMA 21 (Bearish).
+f_classifyEntryTrend(float e9, float e21) =>
+    int state = 0
+    if not na(e9) and not na(e21)
+        if e9 > e21
+            state := 1
+        else if e9 < e21
+            state := -1
+    state
+
+// Classify MACD status: 1 = Bullish (MACD > Signal), -1 = Bearish (MACD < Signal), 0 = Neutral.
+f_classifyMacdStatus(float mLine, float mSig) =>
+    int state = 0
+    if not na(mLine) and not na(mSig)
+        if mLine > mSig
+            state := 1
+        else if mLine < mSig
+            state := -1
+    state
+
+f_trendText(int state) =>
+    state == 1 ? "Bullish" : state == -1 ? "Bearish" : "Neutral"
+
+f_trendColor(int state) =>
+    state == 1 ? COL_BUY : state == -1 ? COL_SELL : COL_NEUTRAL
+
+// Compute & validate stop-loss and T1/T2/T3 rounded to syminfo.mintick.
+// Returns tuple: [isValid, refEntry, slPrice, t1Price, t2Price, t3Price, riskDist]
+f_computeValidatedPlan(
+    bool  isBuy,
+    float closePrice,
+    float atrValue,
+    string method,
+    float atrMult,
+    float swingLow,
+    float swingHigh,
+    float swingBufMult,
+    float minAtrMult,
+    float maxAtrMult,
+    float m1,
+    float m2,
+    float m3
+) =>
+    float entry = math.round_to_mintick(closePrice)
+    float rawSl = na
+
+    if method == "ATR-Based"
+        rawSl := isBuy ? (entry - atrValue * atrMult) : (entry + atrValue * atrMult)
+    else
+        // Swing Structure Method B: place stop beyond confirmed swing low/high + ATR buffer
+        if isBuy and not na(swingLow)
+            rawSl := swingLow - (atrValue * swingBufMult)
+        else if (not isBuy) and not na(swingHigh)
+            rawSl := swingHigh + (atrValue * swingBufMult)
+
+    float sl    = not na(rawSl) ? math.round_to_mintick(rawSl) : na
+    float risk  = not na(sl) ? (isBuy ? (entry - sl) : (sl - entry)) : na
+    float minD  = atrValue * minAtrMult
+    float maxD  = atrValue * maxAtrMult
+    bool  multsOrdered = (m1 > 0.0) and (m1 < m2) and (m2 < m3)
+    bool  boundsValid  = (minAtrMult > 0.0) and (minAtrMult < maxAtrMult)
+    bool  valid = (
+        multsOrdered and boundsValid and
+        not na(entry) and entry > 0.0 and
+        not na(sl) and sl > 0.0 and
+        not na(atrValue) and atrValue > 0.0 and
+        not na(risk) and risk > 0.0 and
+        risk >= minD and risk <= maxD
+    )
+
+    float t1 = valid ? math.round_to_mintick(isBuy ? (entry + risk * m1) : (entry - risk * m1)) : na
+    float t2 = valid ? math.round_to_mintick(isBuy ? (entry + risk * m2) : (entry - risk * m2)) : na
+    float t3 = valid ? math.round_to_mintick(isBuy ? (entry + risk * m3) : (entry - risk * m3)) : na
+
+    // Verify post-rounding positivity and strict monotonic ordering for BUY and SELL
+    bool buyOrderOk  = isBuy and (sl < entry) and (entry < t1) and (t1 < t2) and (t2 < t3)
+    bool sellOrderOk = (not isBuy) and (sl > entry) and (entry > t1) and (t1 > t2) and (t2 > t3)
+    bool targetsValid = (
+        valid and
+        not na(t1) and t1 > 0.0 and
+        not na(t2) and t2 > 0.0 and
+        not na(t3) and t3 > 0.0 and
+        (buyOrderOk or sellOrderOk)
+    )
+    [targetsValid, entry, sl, t1, t2, t3, risk]
+
+// Format full alert payload containing exchange+symbol, timeframe, direction, Entry, SL, T1, T2, T3.
+f_buildAlertMsg(string eventTitle, int dir, float entry, float sl, float t1, float t2, float t3) =>
+    string dirStr = dir == 1 ? "BUY" : dir == -1 ? "SELL" : "NONE"
+    str.format(
+        "TradeMind SmartTrend | {0} | Symbol: {1} | TF: {2} | Direction: {3} | Ref Entry (Close): {4} | SL: {5} | T1: {6} | T2: {7} | T3: {8}",
+        eventTitle,
+        f_symbolDisplay(),
+        f_formatTf(timeframe.period),
+        dirStr,
+        str.tostring(entry, format.mintick),
+        str.tostring(sl, format.mintick),
+        str.tostring(t1, format.mintick),
+        str.tostring(t2, format.mintick),
+        str.tostring(t3, format.mintick)
+    )
+
+// ============================================================================
+// 4. CONFIGURATION VALIDATION, TIMEFRAME SAFETY & NON-REPAINTING MTF DATA
+// ============================================================================
+
+int chartSecs = timeframe.in_seconds()
+int itfSecs   = timeframe.in_seconds(itfTfInput)
+int htfSecs   = timeframe.in_seconds(htfTfInput)
+
+// Enforce intended 15-minute entry chart timeframe (900 seconds intraday) unless explicitly disabled
+bool is15mChart   = timeframe.isintraday and (chartSecs == 900)
+bool chartTfValid = (not enforce15mEntryTf) or is15mChart
+
+// Validate all user input relationships before allowing signal generation
+bool targetsOrderValid = (tp1Mult > 0.0) and (tp1Mult < tp2Mult) and (tp2Mult < tp3Mult)
+bool macdOrderValid    = (macdFastLen > 0) and (macdFastLen < macdSlowLen) and (macdSignalLen > 0)
+bool stopBoundsValid   = (minStopAtrMult > 0.0) and (minStopAtrMult < maxStopAtrMult) and (slAtrMult > 0.0)
+bool rsiThreshValid    = (rsiBullMin >= rsiBearMax) and (not useRsiExhaustionCap or (rsiBullMax > rsiBullMin and rsiBearMin < rsiBearMax)) and (not requireItfStrictFilter or (itfRsiBullMin >= itfRsiBearMax))
+bool emaOrderValid     = (emaFastLen < emaMidLen) and (itfEmaFastLen < itfEmaSlowLen) and (htfEmaFastLen < htfEmaSlowLen)
+bool tfOrderValid      = (itfSecs <= htfSecs)
+
+string configErrorMsg = ""
+if not targetsOrderValid
+    configErrorMsg := "Invalid Targets: require T1 < T2 < T3"
+else if not macdOrderValid
+    configErrorMsg := "Invalid MACD: require Fast < Slow"
+else if not stopBoundsValid
+    configErrorMsg := "Invalid Stop Bounds: require Min < Max"
+else if not rsiThreshValid
+    configErrorMsg := "Invalid RSI: require BUY >= SELL (and valid caps)"
+else if not emaOrderValid
+    configErrorMsg := "Invalid EMAs: require Fast < Slow"
+else if not tfOrderValid
+    configErrorMsg := "Invalid TFs: require Intermediate <= Higher TF"
+
+bool configValid = str.length(configErrorMsg) == 0
+
+string effItfTf  = itfSecs < chartSecs ? timeframe.period : itfTfInput
+string effHtfTf  = htfSecs < chartSecs ? timeframe.period : htfTfInput
+bool   tfClamped = (itfSecs < chartSecs) or (htfSecs < chartSecs)
+
+// Safe lengths for runtime series calls even if user temporarily enters invalid MACD inputs
+int safeMacdFast = macdOrderValid ? macdFastLen : 12
+int safeMacdSlow = macdOrderValid ? macdSlowLen : 26
+
+// Non-repainting MTF pattern: reads [1] (last fully closed HTF/ITF bar) with
+// barmerge.lookahead_on and barmerge.gaps_off so historical and realtime values match.
+f_htfData() =>
+    float htfFast = ta.ema(close, htfEmaFastLen)
+    float htfSlow = ta.ema(close, htfEmaSlowLen)
+    [close[1], htfFast[1], htfSlow[1]]
+
+f_itfData() =>
+    float itfFast    = ta.ema(close, itfEmaFastLen)
+    float itfSlow    = ta.ema(close, itfEmaSlowLen)
+    float itfRsiCalc = ta.rsi(close, rsiLen)
+    [close[1], itfFast[1], itfSlow[1], itfRsiCalc[1]]
+
+[htfClose, htfEma50, htfEma200] = request.security(
+    syminfo.tickerid, effHtfTf, f_htfData(),
+    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on
+)
+
+[itfClose, itfEma21, itfEma50, itfRsi] = request.security(
+    syminfo.tickerid, effItfTf, f_itfData(),
+    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on
+)
+
+// ============================================================================
+// 5. ENTRY TIMEFRAME & CONFIRMED SWING STRUCTURE (UNCONDITIONAL EVERY BAR)
+// ============================================================================
+
+float ema9   = ta.ema(close, emaFastLen)
+float ema21  = ta.ema(close, emaMidLen)
+float ema50  = ta.ema(close, emaSlowLen)
+float ema200 = ta.ema(close, emaTrendLen)
+
+float rsiVal = ta.rsi(close, rsiLen)
+[macdLine, macdSignal, macdHist] = ta.macd(close, safeMacdFast, safeMacdSlow, macdSignalLen)
+float atrVal = ta.atr(atrLen)
+
+bool emaCrossUp   = ta.crossover(ema9, ema21)
+bool emaCrossDown = ta.crossunder(ema9, ema21)
+
+// Confirmed non-repainting swing pivots (only return non-na after swingRightBars close)
+float pivLow  = ta.pivotlow(low, swingLeftBars, swingRightBars)
+float pivHigh = ta.pivothigh(high, swingLeftBars, swingRightBars)
+
+var float lastConfirmedSwingLow  = na
+var float lastConfirmedSwingHigh = na
+
+if not na(pivLow)
+    lastConfirmedSwingLow := pivLow
+if not na(pivHigh)
+    lastConfirmedSwingHigh := pivHigh
+
+bool dataReady = (
+    not na(ema9) and not na(ema21) and not na(ema50) and not na(ema200) and
+    not na(rsiVal) and not na(macdLine) and not na(macdSignal) and not na(macdHist) and
+    not na(atrVal) and atrVal > 0.0 and
+    not na(htfClose) and not na(htfEma50) and not na(htfEma200) and
+    not na(itfClose) and not na(itfEma21) and not na(itfEma50) and not na(itfRsi)
+)
+
+// ============================================================================
+// 6. MULTI-TIMEFRAME CONFLUENCE & CANDIDATE SIGNAL EVALUATION
+// ============================================================================
+
+int htfTrend   = f_classifyHtfTrend(htfClose, htfEma50, htfEma200, requireHtfPriceFilter)
+int itfTrend   = f_classifyItfTrend(itfClose, itfEma21, itfEma50, itfRsi, itfRsiBullMin, itfRsiBearMax, requireItfStrictFilter)
+int entryTrend = f_classifyEntryTrend(ema9, ema21)
+int macdStatus = f_classifyMacdStatus(macdLine, macdSignal)
+
+// Enabled-filter MTF alignment & conflict status (for dashboard accuracy only;
+// reflects only the MTF confirmation filters that are actually enabled).
+bool mtfFiltersEnabled = useHtfConfirm or useItfConfirm
+bool mtfBullAligned    = (not useHtfConfirm or htfTrend == 1)  and (not useItfConfirm or itfTrend == 1)
+bool mtfBearAligned    = (not useHtfConfirm or htfTrend == -1) and (not useItfConfirm or itfTrend == -1)
+bool mtfConflict       = mtfFiltersEnabled and (not mtfBullAligned) and (not mtfBearAligned)
+
+// Configurable individual condition gates
+bool htfBuyOk   = (not useHtfConfirm) or (htfTrend == 1)
+bool htfSellOk  = (not useHtfConfirm) or (htfTrend == -1)
+
+bool itfBuyOk   = (not useItfConfirm) or (itfTrend == 1)
+bool itfSellOk  = (not useItfConfirm) or (itfTrend == -1)
+
+bool trigBuyOk  = useEmaCrossConfirm ? emaCrossUp   : (ema9 > ema21)
+bool trigSellOk = useEmaCrossConfirm ? emaCrossDown : (ema9 < ema21)
+
+// Default spec: BUY uses RSI > 50, SELL uses RSI < 50 (optional exhaustion cap if enabled).
+bool rsiBuyRaw  = dataReady and (rsiVal > rsiBullMin) and (not useRsiExhaustionCap or rsiVal <= rsiBullMax)
+bool rsiSellRaw = dataReady and (rsiVal < rsiBearMax) and (not useRsiExhaustionCap or rsiVal >= rsiBearMin)
+bool rsiBuyOk   = (not useRsiConfirm) or rsiBuyRaw
+bool rsiSellOk  = (not useRsiConfirm) or rsiSellRaw
+
+// Default spec: BUY uses MACD line > signal line, SELL uses MACD line < signal line.
+bool macdBuyRaw  = dataReady and (macdLine > macdSignal) and (not requireMacdZeroAlign or macdLine > 0.0)
+bool macdSellRaw = dataReady and (macdLine < macdSignal) and (not requireMacdZeroAlign or macdLine < 0.0)
+bool macdBuyOk   = (not useMacdConfirm) or macdBuyRaw
+bool macdSellOk  = (not useMacdConfirm) or macdSellRaw
+
+// Candidate BUY / SELL require valid config, valid 15M chart timeframe (by default),
+// candle-close confirmation, and full data readiness.
+// If both somehow evaluate true (e.g., all toggles off), force WAIT / NO TRADE.
+bool rawBuyCond  = configValid and chartTfValid and barstate.isconfirmed and dataReady and htfBuyOk  and itfBuyOk  and trigBuyOk  and rsiBuyOk  and macdBuyOk
+bool rawSellCond = configValid and chartTfValid and barstate.isconfirmed and dataReady and htfSellOk and itfSellOk and trigSellOk and rsiSellOk and macdSellOk
+
+bool candidateBuy  = rawBuyCond and not rawSellCond
+bool candidateSell = rawSellCond and not rawBuyCond
+
+// ============================================================================
+// 7. FROZEN LEVEL STATE MACHINE & LIFECYCLE TRACKING
+// ============================================================================
+
+var bool   setupActive     = false
+var int    activeDir       = 0      // 1 = BUY, -1 = SELL, 0 = NONE
+var int    activeStartBar  = na
+var int    lastClosedBar   = na
+var float  frozenEntry     = na
+var float  frozenSl        = na
+var float  frozenT1        = na
+var float  frozenT2        = na
+var float  frozenT3        = na
+var float  frozenRisk      = na
+var bool   t1Hit           = false
+var bool   t2Hit           = false
+var bool   t3Hit           = false
+var string setupStatusText = "WAIT / NO TRADE"
+var string rejectNote      = ""
+var int    replacedCount   = 0
+var string lastReplacedLog = ""
+
+// Per-bar confirmed lifecycle event flags (used for visuals & non-repeating alerts)
+bool evBuySignal = false
+bool evSellSignal = false
+bool evSlHit     = false
+bool evT1Hit     = false
+bool evT2Hit     = false
+bool evT3Hit     = false
+bool evAmbiguous = false
+bool evExpired   = false
+bool evReplaced  = false
+
+// Separate frozen price snapshots for:
+// (1) existing/closing setup lifecycle events (exitEv*)
+// (2) replaced previous setup audit record (repEv*)
+// (3) newly opened setup entry events (entryEv*)
+// This prevents a new setup's prices from ever leaking into an old setup's exit alert.
+int   exitEvDir   = activeDir
+float exitEvEntry = frozenEntry
+float exitEvSl    = frozenSl
+float exitEvT1    = frozenT1
+float exitEvT2    = frozenT2
+float exitEvT3    = frozenT3
+
+int   repEvDir    = 0
+float repEvEntry  = na
+float repEvSl     = na
+float repEvT1     = na
+float repEvT2     = na
+float repEvT3     = na
+
+int   entryEvDir   = 0
+float entryEvEntry = na
+float entryEvSl    = na
+float entryEvT1    = na
+float entryEvT2    = na
+float entryEvT3    = na
+
+// Drawing object handles for active setup & bounded historical pools
+var line  activeEntryLine = na
+var line  activeSlLine    = na
+var line  activeT1Line    = na
+var line  activeT2Line    = na
+var line  activeT3Line    = na
+
+var label activeEntryLbl  = na
+var label activeSlLbl     = na
+var label activeT1Lbl     = na
+var label activeT2Lbl     = na
+var label activeT3Lbl     = na
+
+var array<label> labelPool       = array.new<label>()
+var array<line>  histLinePool    = array.new<line>()
+
+// Read-only Historical Signal Inspection snapshot (captured forward-only on the exact
+// confirmed historical bar matching inspectTimeUtc; never mutates live state or alerts).
+var bool  histFound      = false
+var int   histTimeMs     = na
+var bool  histHasSignal  = false
+var int   histDir        = 0
+var float histEntry      = na
+var float histSl         = na
+var float histT1         = na
+var float histT2         = na
+var float histT3         = na
+var int   histEntryTrend = 0
+var int   histItfTrend   = 0
+var int   histHtfTrend   = 0
+var float histRsi        = na
+var float histMacdLine   = na
+var float histMacdSig    = na
+var int   histMacdStatus = 0
+var float histAtr        = na
+
+// Step 7A: Evaluate active frozen setup hits & max-duration expiry on confirmed bars AFTER entry candle.
+if barstate.isconfirmed and setupActive and not na(activeStartBar) and bar_index > activeStartBar
+    bool isBuyActive = activeDir == 1
+    bool slTouched   = isBuyActive ? (low <= frozenSl) : (high >= frozenSl)
+    bool t1Touched   = (not t1Hit) and (isBuyActive ? (high >= frozenT1) : (low <= frozenT1))
+    bool t2Touched   = (not t2Hit) and (isBuyActive ? (high >= frozenT2) : (low <= frozenT2))
+    bool t3Touched   = (not t3Hit) and (isBuyActive ? (high >= frozenT3) : (low <= frozenT3))
+    bool anyNewTargetTouched = t1Touched or t2Touched or t3Touched
+    int  barsElapsed = bar_index - activeStartBar
+
+    // Snapshot frozen levels for exit/target event alerts before state mutation
+    exitEvDir   := activeDir
+    exitEvEntry := frozenEntry
+    exitEvSl    := frozenSl
+    exitEvT1    := frozenT1
+    exitEvT2    := frozenT2
+    exitEvT3    := frozenT3
+
+    if slTouched and anyNewTargetTouched
+        // Safety rule: never guess intrabar sequence when SL and an unreached target
+        // are both touched on the same chart candle.
+        evAmbiguous     := true
+        setupActive     := false
+        lastClosedBar   := bar_index
+        setupStatusText := "CLOSED: AMBIGUOUS (SL & TARGET SAME BAR)"
+    else if slTouched
+        evSlHit       := true
+        setupActive   := false
+        lastClosedBar := bar_index
+        if not t1Hit
+            setupStatusText := "CLOSED: SL HIT (BEFORE T1)"
+        else if not t2Hit
+            setupStatusText := "CLOSED: SL HIT (AFTER T1)"
+        else
+            setupStatusText := "CLOSED: SL HIT (AFTER T2)"
+    else
+        if t1Touched
+            t1Hit           := true
+            evT1Hit         := true
+            setupStatusText := "ACTIVE (T1 HIT)"
+        if t2Touched
+            t2Hit           := true
+            evT2Hit         := true
+            setupStatusText := "ACTIVE (T2 HIT)"
+        if t3Touched
+            t3Hit           := true
+            evT3Hit         := true
+            setupActive     := false
+            lastClosedBar   := bar_index
+            setupStatusText := "CLOSED: T3 HIT"
+
+        // Expiry check: if still unresolved after maxSetupBars closed candles, expire neutrally
+        if setupActive and enableSetupExpiry and barsElapsed >= maxSetupBars
+            evExpired       := true
+            setupActive     := false
+            lastClosedBar   := bar_index
+            if t2Hit
+                setupStatusText := "EXPIRED (AFTER T2)"
+            else if t1Hit
+                setupStatusText := "EXPIRED (AFTER T1)"
+            else
+                setupStatusText := "EXPIRED (TIME LIMIT)"
+
+    // Freeze line endpoint cleanly when the setup closes or expires
+    if not setupActive and not na(activeEntryLine)
+        line.set_x2(activeEntryLine, bar_index)
+        line.set_x2(activeSlLine,    bar_index)
+        line.set_x2(activeT1Line,    bar_index)
+        line.set_x2(activeT2Line,    bar_index)
+        line.set_x2(activeT3Line,    bar_index)
+        if not na(activeEntryLbl)
+            label.set_x(activeEntryLbl, bar_index)
+            label.set_x(activeSlLbl,    bar_index)
+            label.set_x(activeT1Lbl,    bar_index)
+            label.set_x(activeT2Lbl,    bar_index)
+            label.set_x(activeT3Lbl,    bar_index)
+
+// Step 7B: Evaluate whether a new BUY or SELL setup may open on this confirmed bar.
+// Block opening a new setup (including opposite replacement) on any bar where an existing
+// setup already emitted a lifecycle event (SL/T1/T2/T3/Ambiguous/Expired) so exit and entry
+// alert/plot payloads can never collide on the same bar.
+bool anyLifecycleEv = evSlHit or evT1Hit or evT2Hit or evT3Hit or evAmbiguous or evExpired
+bool cooldownPassed = (not anyLifecycleEv) and (na(lastClosedBar) or ((bar_index - lastClosedBar) >= minBarsCooldown))
+bool canOpenBuy  = candidateBuy  and (not anyLifecycleEv) and ((not setupActive and cooldownPassed) or (setupActive and allowOppositeReplacement and activeDir == -1))
+bool canOpenSell = candidateSell and (not anyLifecycleEv) and ((not setupActive and cooldownPassed) or (setupActive and allowOppositeReplacement and activeDir == 1))
+
+if canOpenBuy or canOpenSell
+    bool isNewBuy = canOpenBuy
+    [planValid, pEntry, pSl, pT1, pT2, pT3, pRisk] = f_computeValidatedPlan(
+        isNewBuy, close, atrVal, slMethod, slAtrMult,
+        lastConfirmedSwingLow, lastConfirmedSwingHigh, swingAtrBufferMult,
+        minStopAtrMult, maxStopAtrMult, tp1Mult, tp2Mult, tp3Mult
+    )
+
+    if planValid
+        // If replacing an active opposite setup, explicitly record its frozen state before opening new setup
+        bool wasReplacing = setupActive and allowOppositeReplacement and ((isNewBuy and activeDir == -1) or ((not isNewBuy) and activeDir == 1))
+        if wasReplacing
+            evReplaced      := true
+            repEvDir        := activeDir
+            repEvEntry      := frozenEntry
+            repEvSl         := frozenSl
+            repEvT1         := frozenT1
+            repEvT2         := frozenT2
+            repEvT3         := frozenT3
+            replacedCount   += 1
+            string prevDirTxt = repEvDir == 1 ? "BUY" : "SELL"
+            string prevHitTxt = t2Hit ? "after T2" : t1Hit ? "after T1" : "no targets hit"
+            lastReplacedLog := "Replaced prior " + prevDirTxt + " (" + prevHitTxt + ") @ " + str.tostring(repEvEntry, format.mintick)
+
+            if showOutcomeMarkers
+                string repTip = "PREVIOUS " + prevDirTxt + " SETUP REPLACED\nStatus before replace: " + prevHitTxt + "\nEntry: " + str.tostring(repEvEntry, format.mintick) + "\nSL: " + str.tostring(repEvSl, format.mintick) + "\nT1: " + str.tostring(repEvT1, format.mintick) + "\nT2: " + str.tostring(repEvT2, format.mintick) + "\nT3: " + str.tostring(repEvT3, format.mintick)
+                bool repAbove = repEvDir == 1
+                label repLbl = label.new(
+                    x = bar_index,
+                    y = repAbove ? (high + atrVal * 0.25) : (low - atrVal * 0.25),
+                    text = "REPLACED " + prevDirTxt,
+                    tooltip = repTip,
+                    style = repAbove ? label.style_label_down : label.style_label_up,
+                    color = color.new(COL_WARN, 15),
+                    textcolor = COL_BG_HEADER,
+                    size = size.tiny
+                )
+                array.push(labelPool, repLbl)
+
+        // Archive or delete previous active level lines cleanly
+        if not na(activeEntryLine)
+            if showHistoricalLevels or wasReplacing
+                line.set_x2(activeEntryLine, bar_index)
+                line.set_x2(activeSlLine,    bar_index)
+                line.set_x2(activeT1Line,    bar_index)
+                line.set_x2(activeT2Line,    bar_index)
+                line.set_x2(activeT3Line,    bar_index)
+                if showHistoricalLevels
+                    array.push(histLinePool, activeEntryLine)
+                    array.push(histLinePool, activeSlLine)
+                    array.push(histLinePool, activeT1Line)
+                    array.push(histLinePool, activeT2Line)
+                    array.push(histLinePool, activeT3Line)
+                    int maxHistLines = maxHistoricalSetups * 5
+                    while array.size(histLinePool) > maxHistLines
+                        line oldLn = array.shift(histLinePool)
+                        line.delete(oldLn)
+                else
+                    f_deleteLine(activeEntryLine)
+                    f_deleteLine(activeSlLine)
+                    f_deleteLine(activeT1Line)
+                    f_deleteLine(activeT2Line)
+                    f_deleteLine(activeT3Line)
+            else
+                f_deleteLine(activeEntryLine)
+                f_deleteLine(activeSlLine)
+                f_deleteLine(activeT1Line)
+                f_deleteLine(activeT2Line)
+                f_deleteLine(activeT3Line)
+
+        f_deleteLabel(activeEntryLbl)
+        f_deleteLabel(activeSlLbl)
+        f_deleteLabel(activeT1Lbl)
+        f_deleteLabel(activeT2Lbl)
+        f_deleteLabel(activeT3Lbl)
+        activeEntryLine := na
+        activeSlLine    := na
+        activeT1Line    := na
+        activeT2Line    := na
+        activeT3Line    := na
+        activeEntryLbl  := na
+        activeSlLbl     := na
+        activeT1Lbl     := na
+        activeT2Lbl     := na
+        activeT3Lbl     := na
+
+        // Freeze all new setup parameters (never recalculated on subsequent bars)
+        setupActive     := true
+        activeDir       := isNewBuy ? 1 : -1
+        activeStartBar  := bar_index
+        frozenEntry     := pEntry
+        frozenSl        := pSl
+        frozenT1        := pT1
+        frozenT2        := pT2
+        frozenT3        := pT3
+        frozenRisk      := pRisk
+        t1Hit           := false
+        t2Hit           := false
+        t3Hit           := false
+        setupStatusText := wasReplacing ? (isNewBuy ? "ACTIVE BUY (REPLACED SELL)" : "ACTIVE SELL (REPLACED BUY)") : (isNewBuy ? "ACTIVE BUY" : "ACTIVE SELL")
+        rejectNote      := wasReplacing ? lastReplacedLog : ""
+
+        evBuySignal  := isNewBuy
+        evSellSignal := not isNewBuy
+        entryEvDir   := activeDir
+        entryEvEntry := frozenEntry
+        entryEvSl    := frozenSl
+        entryEvT1    := frozenT1
+        entryEvT2    := frozenT2
+        entryEvT3    := frozenT3
+
+        // Draw new frozen horizontal levels
+        if showRiskLevels
+            int x1 = bar_index
+            int x2 = bar_index + 5
+            activeEntryLine := line.new(x1, frozenEntry, x2, frozenEntry, xloc = xloc.bar_index, color = COL_PURPLE, style = line.style_solid,  width = 2)
+            activeSlLine    := line.new(x1, frozenSl,    x2, frozenSl,    xloc = xloc.bar_index, color = COL_SELL,   style = line.style_dashed, width = 1)
+            activeT1Line    := line.new(x1, frozenT1,    x2, frozenT1,    xloc = xloc.bar_index, color = COL_CYAN,   style = line.style_dashed, width = 1)
+            activeT2Line    := line.new(x1, frozenT2,    x2, frozenT2,    xloc = xloc.bar_index, color = COL_BUY,    style = line.style_dashed, width = 1)
+            activeT3Line    := line.new(x1, frozenT3,    x2, frozenT3,    xloc = xloc.bar_index, color = COL_T3,     style = line.style_solid,  width = 1)
+
+            if showLevelLabels
+                activeEntryLbl := label.new(x2, frozenEntry, "Entry " + str.tostring(frozenEntry, format.mintick), style = label.style_label_left, color = color.new(COL_PURPLE, 20), textcolor = COL_TEXT, size = size.tiny)
+                activeSlLbl    := label.new(x2, frozenSl,    "SL " + str.tostring(frozenSl, format.mintick),       style = label.style_label_left, color = color.new(COL_SELL, 20),   textcolor = COL_TEXT, size = size.tiny)
+                activeT1Lbl    := label.new(x2, frozenT1,    "T1 (" + str.tostring(tp1Mult, "#.##") + "R) " + str.tostring(frozenT1, format.mintick), style = label.style_label_left, color = color.new(COL_CYAN, 20), textcolor = COL_BG_HEADER, size = size.tiny)
+                activeT2Lbl    := label.new(x2, frozenT2,    "T2 (" + str.tostring(tp2Mult, "#.##") + "R) " + str.tostring(frozenT2, format.mintick), style = label.style_label_left, color = color.new(COL_BUY, 20),  textcolor = COL_TEXT, size = size.tiny)
+                activeT3Lbl    := label.new(x2, frozenT3,    "T3 (" + str.tostring(tp3Mult, "#.##") + "R) " + str.tostring(frozenT3, format.mintick), style = label.style_label_left, color = color.new(COL_T3, 20),   textcolor = COL_BG_HEADER, size = size.tiny)
+
+        // Optional BUY / SELL chart label with full frozen plan in tooltip
+        if showPreviousSignals
+            string sigHeading = isNewBuy ? "BUY SIGNAL" : "SELL SIGNAL"
+            string sigTip = sigHeading + (wasReplacing ? " (Replaced Opposite)" : "") + "\nRef Entry (Close): " + str.tostring(frozenEntry, format.mintick) + "\nStop Loss: " + str.tostring(frozenSl, format.mintick) + "\nT1 (" + str.tostring(tp1Mult, "#.##") + "R): " + str.tostring(frozenT1, format.mintick) + "\nT2 (" + str.tostring(tp2Mult, "#.##") + "R): " + str.tostring(frozenT2, format.mintick) + "\nT3 (" + str.tostring(tp3Mult, "#.##") + "R): " + str.tostring(frozenT3, format.mintick) + "\nR:R = 1:" + str.tostring(tp1Mult, "#.##") + ", 1:" + str.tostring(tp2Mult, "#.##") + ", 1:" + str.tostring(tp3Mult, "#.##")
+            label sigLbl = label.new(
+                x = bar_index,
+                y = isNewBuy ? (low - atrVal * 0.4) : (high + atrVal * 0.4),
+                text = isNewBuy ? "BUY" : "SELL",
+                tooltip = sigTip,
+                style = isNewBuy ? label.style_label_up : label.style_label_down,
+                color = isNewBuy ? color.new(COL_BUY, 10) : color.new(COL_SELL, 10),
+                textcolor = COL_TEXT,
+                size = size.small
+            )
+            array.push(labelPool, sigLbl)
+    else
+        // Invalid stop distance (missing swing pivot, too tight, too wide, or invalid target order): reject setup
+        rejectNote := "Last candidate rejected: invalid SL/target geometry"
+        if not setupActive
+            setupStatusText := "WAIT / NO TRADE"
+
+// Extend active frozen lines while setup remains active
+if showRiskLevels and setupActive and not na(activeEntryLine)
+    int lineEnd = bar_index + 3
+    line.set_x2(activeEntryLine, lineEnd)
+    line.set_x2(activeSlLine,    lineEnd)
+    line.set_x2(activeT1Line,    lineEnd)
+    line.set_x2(activeT2Line,    lineEnd)
+    line.set_x2(activeT3Line,    lineEnd)
+    if showLevelLabels and not na(activeEntryLbl)
+        label.set_x(activeEntryLbl, lineEnd)
+        label.set_x(activeSlLbl,    lineEnd)
+        label.set_x(activeT1Lbl,    lineEnd)
+        label.set_x(activeT2Lbl,    lineEnd)
+        label.set_x(activeT3Lbl,    lineEnd)
+
+// Optional lifecycle outcome labels (T1 / T2 / T3 / SL / AMBIGUOUS / EXPIRED)
+if showOutcomeMarkers and (evT1Hit or evT2Hit or evT3Hit or evSlHit or evAmbiguous or evExpired)
+    string outTxt = evAmbiguous ? "AMBIGUOUS" : evSlHit ? "SL HIT" : evT3Hit ? "T3 HIT" : (evExpired and evT2Hit) ? "T2 + EXPIRED" : (evExpired and evT1Hit) ? "T1 + EXPIRED" : evExpired ? "EXPIRED" : evT2Hit ? "T2 HIT" : "T1 HIT"
+    color  outCol = evAmbiguous ? COL_WARN : evSlHit ? COL_SELL : evExpired ? COL_NEUTRAL : evT3Hit ? COL_T3 : evT2Hit ? COL_BUY : COL_CYAN
+    color  outTxtCol = (evAmbiguous or evExpired or evT1Hit or evT3Hit) ? COL_BG_HEADER : COL_TEXT
+    bool   placeAbove = (exitEvDir == 1 and not evSlHit) or (exitEvDir == -1 and evSlHit)
+    label outLbl = label.new(
+        x = bar_index,
+        y = placeAbove ? (high + atrVal * 0.25) : (low - atrVal * 0.25),
+        text = outTxt,
+        style = placeAbove ? label.style_label_down : label.style_label_up,
+        color = color.new(outCol, 15),
+        textcolor = outTxtCol,
+        size = size.tiny
+    )
+    array.push(labelPool, outLbl)
+
+// Keep total labels strictly bounded
+while array.size(labelPool) > maxSignalLabels
+    label oldestLbl = array.shift(labelPool)
+    label.delete(oldestLbl)
+
+// Select unambiguous Data-Window plot values for alertcondition() placeholders:
+// Because anyLifecycleEv and (evBuySignal or evSellSignal) are mutually exclusive on every bar,
+// exit/target alerts always read exitEv* and new signal alerts always read entryEv*.
+bool  isNewEntryBar = evBuySignal or evSellSignal
+int   plotDir   = isNewEntryBar ? entryEvDir   : exitEvDir
+float plotEntry = isNewEntryBar ? entryEvEntry : exitEvEntry
+float plotSl    = isNewEntryBar ? entryEvSl    : exitEvSl
+float plotT1    = isNewEntryBar ? entryEvT1    : exitEvT1
+float plotT2    = isNewEntryBar ? entryEvT2    : exitEvT2
+float plotT3    = isNewEntryBar ? entryEvT3    : exitEvT3
+
+// Capture read-only historical bar snapshot forward-only (zero future leakage, zero gap snapping).
+// Intraday bars use exact fixed bar duration (time + chartSecs * 1000) so missing-candle gaps never match.
+int  inspectBarEndMs = timeframe.isintraday ? (time + chartSecs * 1000) : (not na(time_close) ? time_close : (time + chartSecs * 1000))
+bool isInspectedBar  = enableHistInspect and barstate.isconfirmed and (time <= inspectTimeUtc) and (inspectTimeUtc < inspectBarEndMs)
+
+if isInspectedBar
+    histFound      := true
+    histTimeMs     := time
+    histHasSignal  := evBuySignal or evSellSignal
+    histDir        := evBuySignal ? 1 : evSellSignal ? -1 : 0
+    histEntry      := histHasSignal ? entryEvEntry : na
+    histSl         := histHasSignal ? entryEvSl    : na
+    histT1         := histHasSignal ? entryEvT1    : na
+    histT2         := histHasSignal ? entryEvT2    : na
+    histT3         := histHasSignal ? entryEvT3    : na
+    histEntryTrend := entryTrend
+    histItfTrend   := itfTrend
+    histHtfTrend   := htfTrend
+    histRsi        := rsiVal
+    histMacdLine   := macdLine
+    histMacdSig    := macdSignal
+    histMacdStatus := macdStatus
+    histAtr        := atrVal
+
+// ============================================================================
+// 8. CHART PLOTS, SIGNAL MARKERS & DATA-WINDOW SERIES (GLOBAL SCOPE)
+// ============================================================================
+
+plot(showEmas ? ema9   : na, title = "EMA 9",   color = color.new(COL_CYAN, 15),   linewidth = 1)
+plot(showEmas ? ema21  : na, title = "EMA 21",  color = color.new(COL_PURPLE, 10), linewidth = 2)
+plot(showEmas ? ema50  : na, title = "EMA 50",  color = color.new(COL_WARN, 20),   linewidth = 2)
+plot(showEmas ? ema200 : na, title = "EMA 200", color = color.new(COL_MUTED, 20),  linewidth = 2)
+
+plotshape(
+    series = showSignals and evBuySignal,
+    title = "BUY Signal Marker",
+    style = shape.triangleup,
+    location = location.belowbar,
+    color = COL_BUY,
+    size = size.small
+)
+
+plotshape(
+    series = showSignals and evSellSignal,
+    title = "SELL Signal Marker",
+    style = shape.triangledown,
+    location = location.abovebar,
+    color = COL_SELL,
+    size = size.small
+)
+
+// Hidden Data-Window plots make frozen levels available to TradingView alertcondition()
+// placeholders: {{plot("Entry")}}, {{plot("SL")}}, {{plot("T1")}}, {{plot("T2")}}, {{plot("T3")}}.
+plot(plotEntry, title = "Entry", display = display.data_window)
+plot(plotSl,    title = "SL",    display = display.data_window)
+plot(plotT1,    title = "T1",    display = display.data_window)
+plot(plotT2,    title = "T2",    display = display.data_window)
+plot(plotT3,    title = "T3",    display = display.data_window)
+plot(plotDir,   title = "Dir",   display = display.data_window)
+
+// Subtle visual highlight on the exact inspected historical bar (active only when inspection mode is ON)
+bgcolor(isInspectedBar ? color.new(COL_CYAN, 82) : na, title = "Inspected Historical Bar Highlight")
+
+// ============================================================================
+// 9. SIGNAL DASHBOARD & MULTI-TIMEFRAME PANEL (UPDATED ON LAST BAR)
+// ============================================================================
+
+var table infoTable = table.new(
+    position = f_tablePosition(tablePosInput),
+    columns = 3,
+    rows = 16,
+    bgcolor = COL_BG_BODY,
+    border_color = COL_BORDER,
+    border_width = 1,
+    frame_color = COL_BORDER,
+    frame_width = 1
+)
+
+var bool tableInitialized = false
+if showStatusTable and not tableInitialized
+    table.merge_cells(infoTable, 0, 0, 2, 0)
+    table.merge_cells(infoTable, 1, 5, 2, 5)
+    table.merge_cells(infoTable, 1, 6, 2, 6)
+    table.merge_cells(infoTable, 1, 7, 2, 7)
+    table.merge_cells(infoTable, 1, 8, 2, 8)
+    table.merge_cells(infoTable, 1, 9, 2, 9)
+    table.merge_cells(infoTable, 1, 10, 2, 10)
+    table.merge_cells(infoTable, 1, 11, 2, 11)
+    table.merge_cells(infoTable, 1, 12, 2, 12)
+    table.merge_cells(infoTable, 1, 13, 2, 13)
+    table.merge_cells(infoTable, 1, 14, 2, 14)
+    table.merge_cells(infoTable, 0, 15, 2, 15)
+    tableInitialized := true
+
+if showStatusTable and barstate.islast
+    string entryTfStr = f_formatTf(timeframe.period)
+    string itfTfStr   = f_formatTf(effItfTf)
+    string htfTfStr   = f_formatTf(effHtfTf)
+    string symLabel   = f_symbolDisplay()
+
+    if enableHistInspect
+        // ====================================================================
+        // HISTORICAL SIGNAL INSPECTION MODE (DISTINCT FROM LIVE STATUS)
+        // ====================================================================
+        color colHistHeader = color.new(COL_WARN, 78)
+
+        // Row 0: Distinct Historical Inspection Header
+        table.cell(infoTable, 0, 0, "HISTORICAL INSPECTION · " + symLabel + " (" + entryTfStr + ")", bgcolor = colHistHeader, text_color = COL_WARN, text_size = size.small, text_halign = text.align_left)
+
+        // Row 1: MTF Columns (Historical Snapshot)
+        table.cell(infoTable, 0, 1, "Hist. TF",   bgcolor = COL_BG_HEADER, text_color = COL_WARN,  text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 1, "EMA Filter", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 2, 1, "At Bar",     bgcolor = COL_BG_HEADER, text_color = COL_WARN,  text_size = size.tiny, text_halign = text.align_right)
+
+        // Rows 2-4: Historical 15M, 1H, 4H Trends at Inspected Bar
+        table.cell(infoTable, 0, 2, entryTfStr, bgcolor = COL_BG_BODY, text_color = COL_CYAN, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 2, "EMA " + str.tostring(emaFastLen) + "/" + str.tostring(emaMidLen), bgcolor = COL_BG_BODY, text_color = COL_TEXT, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 2, 2, histFound ? f_trendText(histEntryTrend) : "—", bgcolor = COL_BG_BODY, text_color = histFound ? f_trendColor(histEntryTrend) : COL_MUTED, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 3, itfTfStr, bgcolor = COL_BG_BODY, text_color = COL_CYAN, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 3, "EMA " + str.tostring(itfEmaFastLen) + "/" + str.tostring(itfEmaSlowLen), bgcolor = COL_BG_BODY, text_color = COL_TEXT, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 2, 3, histFound ? f_trendText(histItfTrend) : "—", bgcolor = COL_BG_BODY, text_color = histFound ? f_trendColor(histItfTrend) : COL_MUTED, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 4, htfTfStr, bgcolor = COL_BG_BODY, text_color = COL_CYAN, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 4, "EMA " + str.tostring(htfEmaFastLen) + "/" + str.tostring(htfEmaSlowLen), bgcolor = COL_BG_BODY, text_color = COL_TEXT, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 2, 4, histFound ? f_trendText(histHtfTrend) : "—", bgcolor = COL_BG_BODY, text_color = histFound ? f_trendColor(histHtfTrend) : COL_MUTED, text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 5: Historical Signal Direction or Explicit "NO SIGNAL ON SELECTED BAR"
+        string histBanner = "NO SIGNAL ON SELECTED BAR"
+        color  histBannerCol = COL_WARN
+        if histFound and histHasSignal and histDir == 1
+            histBanner    := "HIST SIGNAL: BUY"
+            histBannerCol := COL_BUY
+        else if histFound and histHasSignal and histDir == -1
+            histBanner    := "HIST SIGNAL: SELL"
+            histBannerCol := COL_SELL
+
+        table.cell(infoTable, 0, 5, "Hist. Signal", bgcolor = COL_BG_HEADER, text_color = COL_WARN,      text_size = size.tiny,  text_halign = text.align_left)
+        table.cell(infoTable, 1, 5, histBanner,     bgcolor = COL_BG_HEADER, text_color = histBannerCol, text_size = size.small, text_halign = text.align_right)
+
+        // Row 6: Exact UTC Timestamp of Inspected Bar
+        string histTimeTxt = histFound ? (str.format_time(histTimeMs, "yyyy-MM-dd HH:mm", "UTC") + " UTC") : ("Bar not found (" + str.format_time(inspectTimeUtc, "yyyy-MM-dd HH:mm", "UTC") + " UTC)")
+        color  histTimeCol = histFound ? COL_TEXT : COL_SELL
+        table.cell(infoTable, 0, 6, "Time (UTC)", bgcolor = COL_BG_BODY, text_color = COL_MUTED,   text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 6, histTimeTxt,  bgcolor = COL_BG_BODY, text_color = histTimeCol, text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 7: Historical RSI at Inspected Bar
+        string hRsiDisp  = "—"
+        color  hRsiColor = COL_MUTED
+        if histFound and not na(histRsi)
+            string hRsiZone = histRsi > rsiBullMin ? "Bullish" : histRsi < rsiBearMax ? "Bearish" : "Neutral"
+            hRsiDisp  := str.tostring(histRsi, "#.#") + " (" + hRsiZone + ")"
+            hRsiColor := histRsi > rsiBullMin ? COL_BUY : histRsi < rsiBearMax ? COL_SELL : COL_NEUTRAL
+        table.cell(infoTable, 0, 7, "RSI (" + str.tostring(rsiLen) + ")", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 7, hRsiDisp, bgcolor = COL_BG_HEADER, text_color = hRsiColor, text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 8: Historical MACD Value & Status at Inspected Bar
+        string hMacdDisp  = "—"
+        color  hMacdColor = COL_MUTED
+        if histFound and not na(histMacdLine) and not na(histMacdSig)
+            string hMacdState = f_trendText(histMacdStatus)
+            hMacdDisp  := hMacdState + " (" + str.tostring(histMacdLine, "#.##") + " / " + str.tostring(histMacdSig, "#.##") + ")"
+            hMacdColor := f_trendColor(histMacdStatus)
+        table.cell(infoTable, 0, 8, "MACD (L/S)", bgcolor = COL_BG_BODY, text_color = COL_MUTED,  text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 8, hMacdDisp,    bgcolor = COL_BG_BODY, text_color = hMacdColor, text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 9: Historical ATR & Mode Tag
+        string hAtrTxt = (histFound and not na(histAtr)) ? (str.tostring(histAtr, format.mintick) + " · HISTORICAL SNAPSHOT") : "HISTORICAL SNAPSHOT"
+        table.cell(infoTable, 0, 9, "ATR (" + str.tostring(atrLen) + ")", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 9, hAtrTxt, bgcolor = COL_BG_HEADER, text_color = COL_WARN, text_size = size.tiny, text_halign = text.align_right)
+
+        // Rows 10-14: Historical Signal Levels ONLY when a signal fired on the selected bar (never leak live trade levels)
+        bool showHistLevels = histFound and histHasSignal and not na(histEntry) and not na(histSl)
+        string hEntryDisp = showHistLevels ? str.tostring(histEntry, format.mintick) + " (Hist Ref)" : "—"
+        string hSlDisp    = showHistLevels ? str.tostring(histSl, format.mintick) : "—"
+        string hT1Disp    = showHistLevels ? str.tostring(histT1, format.mintick) : "—"
+        string hT2Disp    = showHistLevels ? str.tostring(histT2, format.mintick) : "—"
+        string hT3Disp    = showHistLevels ? str.tostring(histT3, format.mintick) : "—"
+
+        table.cell(infoTable, 0, 10, "Entry", bgcolor = COL_BG_BODY, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 10, hEntryDisp, bgcolor = COL_BG_BODY, text_color = showHistLevels ? COL_PURPLE : COL_MUTED, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 11, "SL", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 11, hSlDisp, bgcolor = COL_BG_HEADER, text_color = showHistLevels ? COL_SELL : COL_MUTED, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 12, "T1 (" + str.tostring(tp1Mult, "#.##") + "R)", bgcolor = COL_BG_BODY, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 12, hT1Disp, bgcolor = COL_BG_BODY, text_color = showHistLevels ? COL_CYAN : COL_MUTED, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 13, "T2 (" + str.tostring(tp2Mult, "#.##") + "R)", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 13, hT2Disp, bgcolor = COL_BG_HEADER, text_color = showHistLevels ? COL_BUY : COL_MUTED, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 14, "T3 (" + str.tostring(tp3Mult, "#.##") + "R)", bgcolor = COL_BG_BODY, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 14, hT3Disp, bgcolor = COL_BG_BODY, text_color = showHistLevels ? COL_T3 : COL_MUTED, text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 15: Explicit Non-Live Footer Warning
+        table.cell(infoTable, 0, 15, "HISTORICAL MODE · Live status hidden (disable in Settings)", bgcolor = colHistHeader, text_color = COL_WARN, text_size = size.tiny, text_halign = text.align_left)
+    else
+        // ====================================================================
+        // LIVE DASHBOARD MODE (DEFAULT — PRESERVED UNCHANGED)
+        // ====================================================================
+
+        // Row 0: Header with Exchange + Selected BTC Ticker & Chart Timeframe
+        table.cell(infoTable, 0, 0, "TradeMind SmartTrend · " + symLabel + " (" + entryTfStr + ")", bgcolor = COL_BG_HEADER, text_color = COL_TEXT, text_size = size.small, text_halign = text.align_left)
+
+        // Row 1: MTF Columns
+        table.cell(infoTable, 0, 1, "Timeframe", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 1, "EMA Filter", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 2, 1, "Trend",     bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_right)
+
+        // Rows 2-4: 15M (Entry), 1H (Intermediate), 4H (Higher TF) Trends
+        table.cell(infoTable, 0, 2, entryTfStr, bgcolor = COL_BG_BODY, text_color = COL_CYAN, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 2, "EMA " + str.tostring(emaFastLen) + "/" + str.tostring(emaMidLen), bgcolor = COL_BG_BODY, text_color = COL_TEXT, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 2, 2, f_trendText(entryTrend), bgcolor = COL_BG_BODY, text_color = f_trendColor(entryTrend), text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 3, itfTfStr, bgcolor = COL_BG_BODY, text_color = COL_CYAN, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 3, "EMA " + str.tostring(itfEmaFastLen) + "/" + str.tostring(itfEmaSlowLen), bgcolor = COL_BG_BODY, text_color = COL_TEXT, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 2, 3, f_trendText(itfTrend), bgcolor = COL_BG_BODY, text_color = f_trendColor(itfTrend), text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 4, htfTfStr, bgcolor = COL_BG_BODY, text_color = COL_CYAN, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 4, "EMA " + str.tostring(htfEmaFastLen) + "/" + str.tostring(htfEmaSlowLen), bgcolor = COL_BG_BODY, text_color = COL_TEXT, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 2, 4, f_trendText(htfTrend), bgcolor = COL_BG_BODY, text_color = f_trendColor(htfTrend), text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 5: Current Signal Banner — strictly distinguishes invalid config, invalid chart TF,
+        // warming up, active confirmed BUY/SELL setup, and WAIT / NO TRADE (never shows BUY/SELL from trend alone).
+        string signalBanner = "WAIT / NO TRADE"
+        color  bannerColor  = COL_WARN
+        if not configValid
+            signalBanner := "INVALID CONFIG"
+            bannerColor  := COL_SELL
+        else if not chartTfValid
+            signalBanner := "INVALID TF (USE 15M)"
+            bannerColor  := COL_SELL
+        else if not dataReady
+            signalBanner := "WARMING UP (WAIT)"
+            bannerColor  := COL_WARN
+        else if setupActive and activeDir == 1
+            signalBanner := "ACTIVE BUY SETUP"
+            bannerColor  := COL_BUY
+        else if setupActive and activeDir == -1
+            signalBanner := "ACTIVE SELL SETUP"
+            bannerColor  := COL_SELL
+        else if mtfConflict
+            signalBanner := "WAIT / NO TRADE (CONFLICT)"
+            bannerColor  := COL_WARN
+
+        table.cell(infoTable, 0, 5, "Signal",     bgcolor = COL_BG_HEADER, text_color = COL_MUTED,   text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 5, signalBanner, bgcolor = COL_BG_HEADER, text_color = bannerColor, text_size = size.small, text_halign = text.align_right)
+
+        // Row 6: Lifecycle Status / Configuration or Timeframe Warning
+        string statusDisplay = setupStatusText
+        color  statusColor   = setupActive ? (activeDir == 1 ? COL_BUY : COL_SELL) : COL_MUTED
+        if not configValid
+            statusDisplay := configErrorMsg
+            statusColor   := COL_SELL
+        else if not chartTfValid
+            statusDisplay := "Chart is " + entryTfStr + " · Switch to 15M"
+            statusColor   := COL_SELL
+        else if setupActive and enableSetupExpiry and not na(activeStartBar)
+            int curBars = math.max(0, bar_index - activeStartBar)
+            statusDisplay := setupStatusText + " (" + str.tostring(curBars) + "/" + str.tostring(maxSetupBars) + " bars)"
+        if configValid and chartTfValid and tfClamped
+            statusDisplay += " (TF Clamped)"
+
+        table.cell(infoTable, 0, 6, "Status",      bgcolor = COL_BG_BODY, text_color = COL_MUTED,   text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 6, statusDisplay, bgcolor = COL_BG_BODY, text_color = statusColor, text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 7: RSI Value & Directional Zone
+        string rsiDisp  = "N/A"
+        color  rsiColor = COL_NEUTRAL
+        if not na(rsiVal)
+            string rsiZone = rsiVal > rsiBullMin ? "Bullish" : rsiVal < rsiBearMax ? "Bearish" : "Neutral"
+            rsiDisp  := str.tostring(rsiVal, "#.#") + " (" + rsiZone + ")"
+            rsiColor := rsiVal > rsiBullMin ? COL_BUY : rsiVal < rsiBearMax ? COL_SELL : COL_NEUTRAL
+        table.cell(infoTable, 0, 7, "RSI (" + str.tostring(rsiLen) + ")", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 7, rsiDisp, bgcolor = COL_BG_HEADER, text_color = rsiColor, text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 8: Explicit MACD Status
+        string macdDisp  = "N/A"
+        color  macdColor = COL_NEUTRAL
+        if not na(macdLine) and not na(macdSignal)
+            string macdRel = macdStatus == 1 ? "Bullish (MACD > Sig)" : macdStatus == -1 ? "Bearish (MACD < Sig)" : "Neutral (MACD = Sig)"
+            macdDisp  := macdRel
+            macdColor := f_trendColor(macdStatus)
+        table.cell(infoTable, 0, 8, "MACD Status", bgcolor = COL_BG_BODY, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 8, macdDisp,      bgcolor = COL_BG_BODY, text_color = macdColor, text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 9: ATR Value & Stop Mode
+        string atrShort = not na(atrVal) ? str.tostring(atrVal, format.mintick) : "N/A"
+        string slTag    = slMethod == "ATR-Based" ? (str.tostring(slAtrMult, "#.##") + "x ATR") : "Swing"
+        table.cell(infoTable, 0, 9, "ATR (" + str.tostring(atrLen) + ")", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 9, atrShort + " · SL: " + slTag, bgcolor = COL_BG_HEADER, text_color = COL_TEXT, text_size = size.tiny, text_halign = text.align_right)
+
+        // Rows 10-14: Frozen Entry, SL, T1, T2, T3 (suppressed when configuration is invalid)
+        bool hasPlan = configValid and not na(frozenEntry) and not na(frozenSl)
+        string planSuffix = setupActive ? " (Ref Close)" : " (Last Closed)"
+        string entryDisp = hasPlan ? str.tostring(frozenEntry, format.mintick) + planSuffix : "—"
+        string slDisp    = hasPlan ? str.tostring(frozenSl, format.mintick) : "—"
+        string t1Disp    = hasPlan ? str.tostring(frozenT1, format.mintick) + (t1Hit ? " [HIT]" : "") : "—"
+        string t2Disp    = hasPlan ? str.tostring(frozenT2, format.mintick) + (t2Hit ? " [HIT]" : "") : "—"
+        string t3Disp    = hasPlan ? str.tostring(frozenT3, format.mintick) + (t3Hit ? " [HIT]" : "") : "—"
+
+        table.cell(infoTable, 0, 10, "Entry", bgcolor = COL_BG_BODY,   text_color = COL_MUTED,  text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 10, entryDisp, bgcolor = COL_BG_BODY, text_color = COL_PURPLE, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 11, "SL", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 11, slDisp, bgcolor = COL_BG_HEADER, text_color = COL_SELL, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 12, "T1 (" + str.tostring(tp1Mult, "#.##") + "R)", bgcolor = COL_BG_BODY, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 12, t1Disp, bgcolor = COL_BG_BODY, text_color = t1Hit ? COL_BUY : COL_CYAN, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 13, "T2 (" + str.tostring(tp2Mult, "#.##") + "R)", bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 13, t2Disp, bgcolor = COL_BG_HEADER, text_color = COL_BUY, text_size = size.tiny, text_halign = text.align_right)
+
+        table.cell(infoTable, 0, 14, "T3 (" + str.tostring(tp3Mult, "#.##") + "R)", bgcolor = COL_BG_BODY, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(infoTable, 1, 14, t3Disp, bgcolor = COL_BG_BODY, text_color = COL_T3, text_size = size.tiny, text_halign = text.align_right)
+
+        // Row 15: Footer note (market-independent disclaimer / rejection notice)
+        string footNote = str.length(rejectNote) > 0 ? rejectNote : "Ref close != live fill · Costs/feeds vary by exchange"
+        table.cell(infoTable, 0, 15, footNote, bgcolor = COL_BG_HEADER, text_color = COL_MUTED, text_size = size.tiny, text_halign = text.align_left)
+
+// ============================================================================
+// 10. CONFIRMED ALERTS (DYNAMIC alert() + NAMED alertcondition() HOOKS)
+// ============================================================================
+
+bool fireBuy       = barstate.isconfirmed and enableBuyAlert       and evBuySignal
+bool fireSell      = barstate.isconfirmed and enableSellAlert      and evSellSignal
+bool fireSl        = barstate.isconfirmed and enableSlAlert        and evSlHit
+bool fireT1        = barstate.isconfirmed and enableT1Alert        and evT1Hit
+bool fireT2        = barstate.isconfirmed and enableT2Alert        and evT2Hit
+bool fireT3        = barstate.isconfirmed and enableT3Alert        and evT3Hit
+bool fireAmbiguous = barstate.isconfirmed and enableAmbiguousAlert and evAmbiguous
+bool fireExpired   = barstate.isconfirmed and enableExpiredAlert   and evExpired
+
+// Dynamic alert() calls embed exact runtime Direction + tick-rounded Entry/SL/T1/T2/T3.
+// Exit/lifecycle alerts strictly use exitEv* snapshots; new signal alerts strictly use entryEv*;
+// replaced-setup notifications strictly use repEv* so old and new setup prices never mix.
+// In TradingView Create Alert -> Condition -> "Any alert() function call".
+if enableRuntimeAlerts and barstate.isconfirmed
+    if evReplaced
+        alert(f_buildAlertMsg("PREVIOUS SETUP REPLACED", repEvDir, repEvEntry, repEvSl, repEvT1, repEvT2, repEvT3), alert.freq_once_per_bar_close)
+    if fireBuy
+        alert(f_buildAlertMsg("BUY SIGNAL", 1, entryEvEntry, entryEvSl, entryEvT1, entryEvT2, entryEvT3), alert.freq_once_per_bar_close)
+    if fireSell
+        alert(f_buildAlertMsg("SELL SIGNAL", -1, entryEvEntry, entryEvSl, entryEvT1, entryEvT2, entryEvT3), alert.freq_once_per_bar_close)
+    if fireSl
+        alert(f_buildAlertMsg("STOP LOSS HIT", exitEvDir, exitEvEntry, exitEvSl, exitEvT1, exitEvT2, exitEvT3), alert.freq_once_per_bar_close)
+    if fireT1
+        alert(f_buildAlertMsg("T1 HIT", exitEvDir, exitEvEntry, exitEvSl, exitEvT1, exitEvT2, exitEvT3), alert.freq_once_per_bar_close)
+    if fireT2
+        alert(f_buildAlertMsg("T2 HIT", exitEvDir, exitEvEntry, exitEvSl, exitEvT1, exitEvT2, exitEvT3), alert.freq_once_per_bar_close)
+    if fireT3
+        alert(f_buildAlertMsg("T3 HIT", exitEvDir, exitEvEntry, exitEvSl, exitEvT1, exitEvT2, exitEvT3), alert.freq_once_per_bar_close)
+    if fireAmbiguous
+        alert(f_buildAlertMsg("AMBIGUOUS BAR (SL & TARGET)", exitEvDir, exitEvEntry, exitEvSl, exitEvT1, exitEvT2, exitEvT3), alert.freq_once_per_bar_close)
+    if fireExpired
+        alert(f_buildAlertMsg("SETUP EXPIRED", exitEvDir, exitEvEntry, exitEvSl, exitEvT1, exitEvT2, exitEvT3), alert.freq_once_per_bar_close)
+
+// Named alertcondition() hooks using TradingView {{exchange}}, {{ticker}}, {{interval}}, and {{plot("...")}} placeholders.
+// Note: Dir plot is 1 for BUY and -1 for SELL.
+alertcondition(
+    condition = fireBuy,
+    title = "TradeMind SmartTrend: BUY Signal",
+    message = 'TradeMind SmartTrend | BUY SIGNAL | Symbol: {{exchange}}:{{ticker}} | TF: {{interval}} | Direction: BUY | Entry: {{plot("Entry")}} | SL: {{plot("SL")}} | T1: {{plot("T1")}} | T2: {{plot("T2")}} | T3: {{plot("T3")}}'
+)
+
+alertcondition(
+    condition = fireSell,
+    title = "TradeMind SmartTrend: SELL Signal",
+    message = 'TradeMind SmartTrend | SELL SIGNAL | Symbol: {{exchange}}:{{ticker}} | TF: {{interval}} | Direction: SELL | Entry: {{plot("Entry")}} | SL: {{plot("SL")}} | T1: {{plot("T1")}} | T2: {{plot("T2")}} | T3: {{plot("T3")}}'
+)
+
+alertcondition(
+    condition = fireSl,
+    title = "TradeMind SmartTrend: Stop Loss Hit",
+    message = 'TradeMind SmartTrend | STOP LOSS HIT | Symbol: {{exchange}}:{{ticker}} | TF: {{interval}} | Dir (1=BUY,-1=SELL): {{plot("Dir")}} | Entry: {{plot("Entry")}} | SL: {{plot("SL")}} | T1: {{plot("T1")}} | T2: {{plot("T2")}} | T3: {{plot("T3")}}'
+)
+
+alertcondition(
+    condition = fireT1,
+    title = "TradeMind SmartTrend: T1 Hit",
+    message = 'TradeMind SmartTrend | T1 HIT | Symbol: {{exchange}}:{{ticker}} | TF: {{interval}} | Dir (1=BUY,-1=SELL): {{plot("Dir")}} | Entry: {{plot("Entry")}} | SL: {{plot("SL")}} | T1: {{plot("T1")}} | T2: {{plot("T2")}} | T3: {{plot("T3")}}'
+)
+
+alertcondition(
+    condition = fireT2,
+    title = "TradeMind SmartTrend: T2 Hit",
+    message = 'TradeMind SmartTrend | T2 HIT | Symbol: {{exchange}}:{{ticker}} | TF: {{interval}} | Dir (1=BUY,-1=SELL): {{plot("Dir")}} | Entry: {{plot("Entry")}} | SL: {{plot("SL")}} | T1: {{plot("T1")}} | T2: {{plot("T2")}} | T3: {{plot("T3")}}'
+)
+
+alertcondition(
+    condition = fireT3,
+    title = "TradeMind SmartTrend: T3 Hit",
+    message = 'TradeMind SmartTrend | T3 HIT | Symbol: {{exchange}}:{{ticker}} | TF: {{interval}} | Dir (1=BUY,-1=SELL): {{plot("Dir")}} | Entry: {{plot("Entry")}} | SL: {{plot("SL")}} | T1: {{plot("T1")}} | T2: {{plot("T2")}} | T3: {{plot("T3")}}'
+)
+
+alertcondition(
+    condition = fireAmbiguous,
+    title = "TradeMind SmartTrend: Ambiguous Bar",
+    message = 'TradeMind SmartTrend | AMBIGUOUS BAR | Symbol: {{exchange}}:{{ticker}} | TF: {{interval}} | Dir (1=BUY,-1=SELL): {{plot("Dir")}} | Entry: {{plot("Entry")}} | SL: {{plot("SL")}} | T1: {{plot("T1")}} | T2: {{plot("T2")}} | T3: {{plot("T3")}}'
+)
+
+alertcondition(
+    condition = fireExpired,
+    title = "TradeMind SmartTrend: Setup Expired",
+    message = 'TradeMind SmartTrend | SETUP EXPIRED | Symbol: {{exchange}}:{{ticker}} | TF: {{interval}} | Dir (1=BUY,-1=SELL): {{plot("Dir")}} | Entry: {{plot("Entry")}} | SL: {{plot("SL")}} | T1: {{plot("T1")}} | T2: {{plot("T2")}} | T3: {{plot("T3")}}'
+)

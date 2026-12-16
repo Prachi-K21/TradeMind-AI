@@ -4,7 +4,14 @@ from typing import Any, Dict, Literal, Optional
 from pydantic import BaseModel, Field
 
 
-ModuleState = Literal["ready", "not_configured", "planned"]
+ModuleState = Literal[
+    "ready",
+    "historical_only",
+    "degraded",
+    "not_configured",
+    "unavailable",
+    "planned",
+]
 
 
 class RootResponse(BaseModel):
@@ -23,6 +30,18 @@ class HealthStatusResponse(BaseModel):
     version: str = Field(examples=["0.1.0"])
 
 
+class SubsystemReadiness(BaseModel):
+    """Human-readable readiness details for one backend subsystem (never includes secrets)."""
+
+    status: ModuleState = Field(description="Verified readiness state of the subsystem.")
+    label: str = Field(description="User-friendly display name for the subsystem.")
+    detail: str = Field(description="Factual explanation of the verified readiness check.")
+    is_live_feed: Optional[bool] = Field(
+        default=None,
+        description="Explicitly distinguishes historical snapshots (False) from live market feeds (True).",
+    )
+
+
 class DetailedHealthResponse(BaseModel):
     """Extended runtime telemetry returned by GET /api/v1/health."""
 
@@ -34,6 +53,10 @@ class DetailedHealthResponse(BaseModel):
     uptime_seconds: float = Field(ge=0.0, description="Seconds since FastAPI process startup.")
     modules: Dict[str, ModuleState] = Field(
         description="Honest readiness state of each core TradeMind AI subsystem."
+    )
+    subsystems: Dict[str, SubsystemReadiness] = Field(
+        default_factory=dict,
+        description="Detailed, secret-free readiness checks and descriptions per subsystem.",
     )
 
 
