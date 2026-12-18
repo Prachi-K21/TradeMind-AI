@@ -32,6 +32,13 @@ flowchart LR
     AI --> API
     API <--> SPA["React 19 + Vite SPA (11 Lazy Routes)"]
     PINE["TradingView Pine Script v6"] -. "Manual Parity (UNVERIFIED)" .- SIG
+
+    subgraph OfflineResearch["Offline Research Only (No Active App Integration)"]
+        B82["B8.2 Three-Way Validation Engine (50/20/30)"]
+        B82OUT["data/models/regime/v8_2/* (Isolated Artifacts)"]
+        B82 --> B82OUT
+    end
+    FEAT -. "Offline Read-Only Research Run" .-> B82
 ```
 
 ---
@@ -42,7 +49,8 @@ flowchart LR
 2. **Causal Signal Replay (B2 / B6)**: [`backend/backtesting/indicators.py`](../backend/backtesting/indicators.py) and [`backend/backtesting/signal_engine.py`](../backend/backtesting/signal_engine.py) compute confirmed-bar 15M/1H/4H EMA, RSI(14), MACD(12,26,9), and ATR(14) without future leakage, producing 553 setups (`235` BUY, `318` SELL) over the audited snapshot. [`backend/backtesting/inspector.py`](../backend/backtesting/inspector.py) performs exact UTC timestamp lookups without snapping across missing bars.
 3. **Corrected Backtesting (B5)**: [`backend/backtesting/engine.py`](../backend/backtesting/engine.py) executes Layer 2 fills (`next_open`, 1× spot notional cap reserving entry fee, `0.06%` fee/side, `2 bps` base + `5 bps` extra SL slippage, bankruptcy floor, missing-bar cancellation) across independent `$10,000` BUY-only, SELL-only, and Combined accounts, writing authoritative JSON artifacts under `data/processed/b5_corrected/`.
 4. **Strategy Diagnostics (B7)**: [`backend/backtesting/diagnostics.py`](../backend/backtesting/diagnostics.py) consumes B5 results and historical OHLCV to compute monthly/yearly series (preserving zero-trade months), drawdown curves, cost sensitivity scenarios, causal rule-based market regimes, trade concentration/outlier slices, and chronological stability windows.
-5. **ML Market Regime Detection (B8.1)**: [`backend/ml/regime/features.py`](../backend/ml/regime/features.py) builds 11 causal features; [`backend/ml/regime/model.py`](../backend/ml/regime/model.py) fits `StandardScaler` + K-Means strictly on the 70% chronological training window, evaluates `k = 3, 4, 5` on the 30% evaluation split, runs strictly non-overlapping expanding-window refits with Hungarian centroid alignment, and persists versioned artifacts under `data/models/regime/v8_1/` via [`backend/ml/regime/persistence.py`](../backend/ml/regime/persistence.py).
+5. **Active ML Market Regime Detection (B8.1)**: [`backend/ml/regime/features.py`](../backend/ml/regime/features.py) builds 11 causal features; [`backend/ml/regime/model.py`](../backend/ml/regime/model.py) fits `StandardScaler` + K-Means strictly on the 70% chronological training window, evaluates `k = 3, 4, 5` on the 30% evaluation split, runs strictly non-overlapping expanding-window refits with Hungarian centroid alignment, and persists versioned artifacts under `data/models/regime/v8_1/` via [`backend/ml/regime/persistence.py`](../backend/ml/regime/persistence.py). This is the **only** regime model wired into FastAPI, B9.1, and the React UI.
+   - **Offline B8.2 Validation Component (Not Integrated)**: [`backend/ml/regime/validation_v8_2.py`](../backend/ml/regime/validation_v8_2.py) implements an isolated three-way chronological validation harness (`50%` Inner Train / `20%` Validation / `30%` Algorithmically Locked Retrospective Historical Holdout) that saves research artifacts exclusively under `data/models/regime/v8_2/`. It has **no** FastAPI route, **no** Research Data Layer consumer, **no** frontend integration, and **no** automatic fallback or promotion to/from B8.1 (see [`docs/research/b8-2-validation.md`](research/b8-2-validation.md)).
 6. **Unified Research Data Layer (B9.1)**: [`backend/research/data_service.py`](../backend/research/data_service.py) and [`backend/research/context_builder.py`](../backend/research/context_builder.py) compose B5 performance, B6 signal lookup, B7 diagnostics, strict B8.1 regime inference (no silent fallback to legacy B8), and SQLite persistence (`journal_entries`, `conversations`, `conversation_messages`).
 7. **AI Research Assistant (B9.2)**: [`backend/assistant/grounding.py`](../backend/assistant/grounding.py) retrieves verified B9.1 context, fences untrusted data/journal content inside XML tags, and passes it with bounded SQLite history to [`backend/assistant/gemini_client.py`](../backend/assistant/gemini_client.py) (`google-genai`, `store=False`). Replies and structured `evidence_metadata` are persisted in SQLite.
 8. **Frontend Presentation**: The React SPA calls FastAPI via [`frontend/src/services/api.js`](../frontend/src/services/api.js) and renders charts, tables, signal verification tools, journal CRUD, and grounded AI chat without performing unverified financial calculations client-side.
@@ -100,13 +108,25 @@ API keys and credentials are never stored in the database.
 
 ---
 
-## 6. TradingView Pine Script ([`tradingview/indicators/TradeMind_SmartTrend_v1.pine`](../tradingview/indicators/TradeMind_SmartTrend_v1.pine))
+## 6. Offline Research Components (Not Integrated Into Active App)
+
+| Component | Implementation | Artifact Storage | Active App Integration |
+|---|---|---|---|
+| **Active B8.1 Regime Engine** | [`backend/ml/regime/model.py`](../backend/ml/regime/model.py) | `data/models/regime/v8_1/` | Wired into `/api/regimes/*`, B9.1 `RegimeRepository`, `/api/v1/health`, and React UI |
+| **Offline B8.2 Validation Engine** | [`backend/ml/regime/validation_v8_2.py`](../backend/ml/regime/validation_v8_2.py) | `data/models/regime/v8_2/` | **None** — offline research only; zero API, Research layer, or frontend wiring |
+
+- **Strict Artifact Isolation**: [`backend/ml/regime/persistence.py`](../backend/ml/regime/persistence.py) enforces separate loaders (`load_regime_model()` for B8.1, `load_regime_model_v8_2()` for B8.2), rejects cross-version writes into `v8_1/` or the legacy B8 root, and disables automatic fallback or promotion between B8.1 and B8.2.
+- **Research Record**: Full methodology, split boundaries, B8.1 comparison, and post-hoc B5/B7 attribution are documented in [`docs/research/b8-2-validation.md`](research/b8-2-validation.md).
+
+---
+
+## 7. TradingView Pine Script ([`tradingview/indicators/TradeMind_SmartTrend_v1.pine`](../tradingview/indicators/TradeMind_SmartTrend_v1.pine))
 
 Standalone 1,424-line Pine Script v6 chart overlay implementing confirmed-bar 15M/1H/4H trend alignment, RSI/MACD filters, ATR/Swing stop-loss geometry, T1/T2/T3 targets, alerts, and optional timestamp-based historical inspection. It executes independently inside TradingView; Python-vs-TradingView parity on `COINBASE:BTCUSD` remains **`UNVERIFIED`** (`20` samples pending manual verification).
 
 ---
 
-## 7. Security & Architectural Boundaries (Not Implemented)
+## 8. Security & Architectural Boundaries (Not Implemented)
 
 - **No authentication, authorization, or multi-user ownership**: All API routes and SQLite tables assume a single local research user.
 - **Unprotected training endpoint**: `POST /api/regimes/train` relies on frontend confirmation ([`ConfirmTrainDialog.jsx`](../frontend/src/components/regimes/ConfirmTrainDialog.jsx)) for accidental-click protection, not server-side authentication or rate limiting.

@@ -42,7 +42,7 @@ Retail trading indicators are frequently evaluated using visual cherry-picking, 
 | **Database** | SQLite 3 (WAL mode, `PRAGMA foreign_keys = ON`, versioned migrations) |
 | **AI Integration** | Official Google GenAI Python SDK (`google-genai`), default model `gemini-3.5-flash-lite` |
 | **Chart Indicator** | TradingView Pine Script v6 |
-| **Testing** | Pytest (`98` automated backend tests) |
+| **Testing** | Pytest (`125` automated backend tests, including `27` isolated B8.2 validation tests) |
 
 ---
 
@@ -169,6 +169,12 @@ SmartTrend v1.2 is evaluated in two strictly separated layers ([`backend/backtes
 - **Holdout limitation**: The 30% chronological evaluation split contributed to selecting `k = 3` across `k ∈ {3, 4, 5}`. Accordingly, reported evaluation metrics (e.g., silhouette `0.2526`, persistence `16.74` bars) are **model-selection comparison metrics, not independent holdout generalization proof**.
 - **Version isolation**: Production artifacts live under `data/models/regime/v8_1/` and the research layer enforces strict B8.1 loading with zero fallback to legacy B8 models.
 
+### Offline Research Milestone: Module B8.2 Three-Way Chronological Validation
+
+- **Methodology**: Isolated offline validation engine ([`backend/ml/regime/validation_v8_2.py`](backend/ml/regime/validation_v8_2.py)) using a strict three-way chronological split — Inner Train (`50%`, `34,923` bars), Validation (`20%`, `13,969` bars), and an **Algorithmically Locked Retrospective Historical Holdout** (`30%`, `20,954` bars) — with `0%` holdout participation during scaling, K-selection, stability folds, or cluster interpretation.
+- **Controlled Real-Data Results**: Selected **`k = 3`** strictly on Inner Train + Validation (`0.8581` composite score), then refit once on Development (`70%`) and evaluated frozen (`transform`/`predict` only) on the `20,954`-bar retrospective locked holdout: holdout silhouette **`0.2548`** (descriptive separation, not prediction accuracy), Inner-Train vs. Development holdout agreement ARI **`0.9645`**, and **negative post-hoc B5 holdout attribution** (`-$1,321.65` combined net P&L across `174` holdout trades; all three regimes negative).
+- **Offline-Only Status**: B8.2 is an offline research experiment persisted strictly under `data/models/regime/v8_2/` and is **not** integrated into active APIs, the Research Data Layer, or the React frontend; **B8.1 remains the active application implementation**. Full research record: [`docs/research/b8-2-validation.md`](docs/research/b8-2-validation.md).
+
 ---
 
 ## Gemini AI Research Assistant (Module B9.2)
@@ -186,7 +192,9 @@ trademind-ai/
 ├── .gitignore                        # Excludes .env, *.db, data/raw, data/processed, data/models, venv, node_modules
 ├── README.md                         # Project guide, setup, data regeneration, and limitations
 ├── docs/
-│   └── architecture.md               # System architecture, API map, DB schema, and Mermaid diagram
+│   ├── architecture.md               # System architecture, API map, DB schema, and Mermaid diagram
+│   └── research/
+│       └── b8-2-validation.md        # Offline B8.2 three-way chronological validation research record
 ├── indicators/
 │   └── README.md                     # Pointer to active Pine Script v6 indicator in tradingview/indicators/
 ├── tradingview/
@@ -208,10 +216,10 @@ trademind-ai/
 │   │   └── services/                 # Single-flight caches & health/signal/diagnostics/regime services
 │   ├── data/                         # B1 Coinbase downloader (downloader.py) & validator (validator.py)
 │   ├── backtesting/                  # Indicators, signal_engine, B5 engine, metrics, parity, B6 inspector, B7 diagnostics
-│   ├── ml/regime/                    # B8.1 features, model, interpretation, persistence, train_cli
+│   ├── ml/regime/                    # Active B8.1 (features, model, interpretation, train_cli) + offline B8.2 (validation_v8_2)
 │   ├── research/                     # B9.1 SQLite DB/migrations, repositories, data_service, context_builder
 │   ├── assistant/                    # B9.2 Gemini client, grounding, prompts, rate_limiter, service
-│   └── tests/                        # 11 pytest modules (98 automated tests)
+│   └── tests/                        # 12 pytest modules (125 automated tests)
 └── frontend/
     ├── .env.example                  # Frontend VITE_API_BASE_URL template
     ├── package.json                  # React 19 + Vite 6 + Tailwind v4 + Recharts v3
@@ -374,7 +382,7 @@ No manual SQL command is needed. On first startup/API request touching `/api/res
 
 ## Running Tests & Production Build
 
-### Full Backend Test Suite (98 Tests)
+### Full Backend Test Suite (125 Tests)
 
 ```powershell
 cd D:\trademind-ai\backend
@@ -408,7 +416,7 @@ Detailed methodology, accounting audits, and ML validation reports are preserved
 - [`backtesting_engine_report.md`](tradingview/documentation/backtesting_engine_report.md), [`backtesting_financial_audit.md`](tradingview/documentation/backtesting_financial_audit.md), [`accounting_corrections_report.md`](tradingview/documentation/accounting_corrections_report.md)
 - [`historical_signal_inspector_report.md`](tradingview/documentation/historical_signal_inspector_report.md), [`signal_parity_report.md`](tradingview/documentation/signal_parity_report.md)
 - [`strategy_robustness_report.md`](tradingview/documentation/strategy_robustness_report.md)
-- [`ml_market_regime_report.md`](tradingview/documentation/ml_market_regime_report.md), [`b8_independent_audit.md`](tradingview/documentation/b8_independent_audit.md), [`b8_1_correction_report.md`](tradingview/documentation/b8_1_correction_report.md), [`b8_1_final_validation_audit.md`](tradingview/documentation/b8_1_final_validation_audit.md)
+- [`ml_market_regime_report.md`](tradingview/documentation/ml_market_regime_report.md), [`b8_independent_audit.md`](tradingview/documentation/b8_independent_audit.md), [`b8_1_correction_report.md`](tradingview/documentation/b8_1_correction_report.md), [`b8_1_final_validation_audit.md`](tradingview/documentation/b8_1_final_validation_audit.md), and offline B8.2 research record [`docs/research/b8-2-validation.md`](docs/research/b8-2-validation.md)
 - [`research_data_layer_report.md`](tradingview/documentation/research_data_layer_report.md)
 - [`indicator_guide.md`](tradingview/documentation/indicator_guide.md), [`indicator_audit_report.md`](tradingview/documentation/indicator_audit_report.md), [`btcusd_validation_plan.md`](tradingview/documentation/btcusd_validation_plan.md), [`free_data_sources.md`](tradingview/documentation/free_data_sources.md)
 
@@ -420,10 +428,10 @@ Detailed methodology, accounting audits, and ML validation reports are preserved
 2. **Single connected instrument**: Gold, Nifty 50, Bank Nifty, and Coal are listed in the UI as `Not Connected` until licensed data feeds are integrated.
 3. **Negative historical strategy performance**: SmartTrend v1.2 yields `-67.18%` combined cost-adjusted (`-6.78%` zero-cost); no profitability is claimed.
 4. **TradingView parity `UNVERIFIED`**: All 20 stratified parity samples await manual verification on TradingView (`COINBASE:BTCUSD`).
-5. **No untouched ML final holdout**: B8.1's 30% evaluation split contributed to selecting `k = 3`, so evaluation metrics are model-selection metrics rather than independent holdout proof. Regimes are descriptive only, never predictive.
+5. **No prospective ML holdout**: Active B8.1's 30% evaluation split contributed to selecting `k = 3`, so its evaluation metrics are model-selection metrics rather than independent holdout proof. Offline B8.2 removed K-selection leakage via a `20,954`-bar retrospective locked holdout ([`docs/research/b8-2-validation.md`](docs/research/b8-2-validation.md)), but genuinely prospective validation requires new candles collected after model freeze. Regimes are descriptive only, never predictive.
 6. **Gemini privacy boundary**: `store=False` disables Gemini server-side interaction storage per request, but is **not** formal Zero Data Retention (ZDR) certification.
 7. **Not ready for public production deployment**: No user authentication, authorization, or per-user ownership on SQLite tables; `POST /api/regimes/train` has no server-side auth/rate-limit; chat rate limiting is process-local in-memory; no HTTPS/reverse-proxy deployment configuration exists.
-8. **No automated frontend test suite or CI pipeline**: Automated testing currently covers the backend (`98` pytest tests) plus `npm run build`.
+8. **No automated frontend test suite or CI pipeline**: Automated testing currently covers the backend (`125` pytest tests) plus `npm run build`.
 
 ---
 
